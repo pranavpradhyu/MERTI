@@ -35,6 +35,37 @@ def logout_user():
 
 
 # ----------------------------------------------------------------------------
+# Admin "master access": sign in as another role, then return to admin
+# ----------------------------------------------------------------------------
+def impersonate(target):
+    """Switch the active identity to `target`, remembering the real admin."""
+    if "impersonator_uid" not in session:
+        session["impersonator_uid"] = session.get("uid")
+    session["uid"] = target.id
+    g.pop("user", None)
+    session["csrf"] = secrets.token_urlsafe(32)
+
+
+def stop_impersonating():
+    admin_uid = session.pop("impersonator_uid", None)
+    if admin_uid:
+        session["uid"] = admin_uid
+        g.pop("user", None)
+        session["csrf"] = secrets.token_urlsafe(32)
+    return admin_uid
+
+
+def is_impersonating():
+    return "impersonator_uid" in session
+
+
+def real_admin():
+    """The real administrator behind an impersonated session, if any."""
+    uid = session.get("impersonator_uid")
+    return User.query.get(uid) if uid else None
+
+
+# ----------------------------------------------------------------------------
 # Access control decorators
 # ----------------------------------------------------------------------------
 def login_required(view):

@@ -5,7 +5,8 @@ from flask import Flask, render_template, request
 
 from config import Config
 from models import db, Message, ROLES
-from security import current_user, get_csrf_token, verify_csrf
+from security import (current_user, get_csrf_token, verify_csrf,
+                      is_impersonating, real_admin)
 
 
 def create_app(config=Config):
@@ -45,14 +46,16 @@ def create_app(config=Config):
 
     @app.context_processor
     def _inject():
+        from settings import cfg
         user = current_user()
         unread = 0
         if user:
             unread = Message.query.filter_by(recipient_id=user.id, is_read=False).count()
         return {"current_user": user, "csrf_token": get_csrf_token(),
                 "unread_count": unread, "roles": ROLES,
-                "support_email": app.config["SUPPORT_EMAIL"],
-                "admin_email": app.config["ADMIN_EMAIL"]}
+                "impersonating": is_impersonating(), "real_admin": real_admin(),
+                "support_email": cfg("SUPPORT_EMAIL"),
+                "admin_email": cfg("ADMIN_EMAIL")}
 
     @app.errorhandler(403)
     def _forbidden(e):

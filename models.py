@@ -83,19 +83,33 @@ class Otp(db.Model):
 
 
 class Question(db.Model):
+    """An open-ended, adaptive WRITTEN-answer prompt.
+
+    (Legacy MCQ columns options_json/correct_index are kept nullable for
+    backward compatibility but are no longer used by the written engine.)
+    """
     __tablename__ = "questions"
     id = db.Column(db.Integer, primary_key=True)
     competency = db.Column(db.String(64), nullable=False, index=True)
     skill = db.Column(db.String(96), nullable=False)
     difficulty = db.Column(db.Integer, nullable=False)
     text = db.Column(db.Text, nullable=False)
-    options_json = db.Column(db.Text, nullable=False)
-    correct_index = db.Column(db.Integer, nullable=False)
+    model_points_json = db.Column(db.Text)      # list[str]: themes a strong answer covers
+    options_json = db.Column(db.Text)           # legacy (MCQ) — unused
+    correct_index = db.Column(db.Integer)       # legacy (MCQ) — unused
     explanation = db.Column(db.Text)
 
     @property
+    def model_points(self):
+        return json.loads(self.model_points_json) if self.model_points_json else []
+
+    @model_points.setter
+    def model_points(self, value):
+        self.model_points_json = json.dumps(value)
+
+    @property
     def options(self):
-        return json.loads(self.options_json)
+        return json.loads(self.options_json) if self.options_json else []
 
 
 class AssessmentSession(db.Model):
@@ -104,7 +118,7 @@ class AssessmentSession(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     type_key = db.Column(db.String(48), nullable=False)
     attempt = db.Column(db.Integer, default=1)
-    phase = db.Column(db.String(16), default="mcq")       # mcq | interview
+    phase = db.Column(db.String(16), default="written")   # written | interview
     status = db.Column(db.String(16), default="in_progress")  # in_progress | completed | abandoned
     started_at = db.Column(db.DateTime, default=datetime.utcnow)
     deadline = db.Column(db.DateTime)                     # overall 1hr limit
@@ -119,8 +133,13 @@ class AssessmentSession(db.Model):
                              cascade="all, delete-orphan")
 
     @property
+    def written_items(self):
+        return [i for i in self.items if i.kind == "written"]
+
+    # Backward-compatible alias (the adaptive first phase is now written).
+    @property
     def mcq_items(self):
-        return [i for i in self.items if i.kind == "mcq"]
+        return self.written_items
 
     @property
     def interview_items(self):
@@ -131,29 +150,35 @@ class SessionItem(db.Model):
     __tablename__ = "session_items"
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(db.Integer, db.ForeignKey("assessment_sessions.id"), nullable=False)
-    kind = db.Column(db.String(12), default="mcq")        # mcq | interview
-    question_id = db.Column(db.Integer, db.ForeignKey("questions.id"))  # null for interview
+    kind = db.Column(db.String(12), default="written")    # written | interview
+    question_id = db.Column(db.Integer, db.ForeignKey("questions.id"))  # null for follow-ups/interview
     competency = db.Column(db.String(64))
     order = db.Column(db.Integer, nullable=False)
     difficulty = db.Column(db.Integer, default=3)
-    prompt = db.Column(db.Text)                            # interview question text
-    # MCQ answer
+    prompt = db.Column(db.Text)                            # question text (written or interview)
+    is_followup = db.Column(db.Boolean, default=False)     # written: generated from prev answer
+    # legacy MCQ field (unused)
     answer_index = db.Column(db.Integer)
     is_correct = db.Column(db.Boolean)
     ability_after = db.Column(db.Float)
-    # Interview answer
+    # Written / interview answer
     answer_text = db.Column(db.Text)
     recording = db.Column(db.String(255))
     ai_score = db.Column(db.Float)
     ai_feedback = db.Column(db.Text)
+    ai_detail_json = db.Column(db.Text)          # written: per-dimension analysis
+    detected_theme = db.Column(db.String(120))   # written: theme the next Q built on
     asked_at = db.Column(db.DateTime)
+
+    @property
+    def ai_detail(self):
+        import json as _json
+        return _json.loads(self.ai_detail_json) if self.ai_detail_json else None
 
     question = db.relationship("Question")
 
     @property
     def answered(self):
-        if self.kind == "mcq":
-            return self.answer_index is not None
         return self.answer_text is not None
 
 
@@ -195,7 +220,12 @@ class Report(db.Model):
 
 
 class Review(db.Model):
-    """Feedback / human oversight from assessor, mentor or admin (PR-09)."""
+    """Human oversight on a result.
+
+    assessor → calibrates the AI result with professional judgement
+    mentor   → development note (often paired with a LearningTask)
+    admin    → general oversight.
+    """
     __tablename__ = "reviews"
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(db.Integer, db.ForeignKey("assessment_sessions.id"), nullable=False)
@@ -204,10 +234,54 @@ class Review(db.Model):
     reviewer_role = db.Column(db.String(20), nullable=False)
     rating = db.Column(db.Integer)
     comment = db.Column(db.Text, nullable=False)
+    # Assessor calibration verdict: validated | adjust_up | adjust_down | flagged
+    decision = db.Column(db.String(20))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     reviewer = db.relationship("User", foreign_keys=[reviewer_id])
     candidate = db.relationship("User", foreign_keys=[candidate_id])
+
+    DECISION_LABELS = {
+        "validated": "AI result validated",
+        "adjust_up": "Calibrated upward",
+        "adjust_down": "Calibrated downward",
+        "flagged": "Flagged for review",
+    }
+
+    @property
+    def decision_label(self):
+        return self.DECISION_LABELS.get(self.decision)
+
+
+class LearningTask(db.Model):
+    """A development action a mentor assigns to a candidate and tracks."""
+    __tablename__ = "learning_tasks"
+    id = db.Column(db.Integer, primary_key=True)
+    candidate_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    mentor_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    competency = db.Column(db.String(64))
+    title = db.Column(db.String(160), nullable=False)
+    detail = db.Column(db.Text)
+    status = db.Column(db.String(16), default="assigned")  # assigned | in_progress | done
+    due_date = db.Column(db.Date)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    candidate = db.relationship("User", foreign_keys=[candidate_id])
+    mentor = db.relationship("User", foreign_keys=[mentor_id])
+
+    STATUS_LABELS = {"assigned": "Assigned", "in_progress": "In progress", "done": "Completed"}
+
+    @property
+    def status_label(self):
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+
+class Setting(db.Model):
+    """Runtime platform configuration, editable by the administrator."""
+    __tablename__ = "settings"
+    key = db.Column(db.String(64), primary_key=True)
+    value = db.Column(db.Text)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class Message(db.Model):

@@ -28,16 +28,22 @@ class Config:
     ALLOWED_RESUME_EXTENSIONS = {"pdf", "docx", "txt"}
 
     # --- Assessment engine ---
-    ASSESSMENT_LENGTH = 10            # MCQ items per adaptive session
+    WRITTEN_QUESTIONS = 6            # adaptive written questions per session
     START_DIFFICULTY = 3
     INTERVIEW_QUESTIONS = 4          # AI interview questions per session
-    INTERVIEW_ENABLED = os.environ.get("INTERVIEW_ENABLED", "1") == "1"  # 0 = MCQ-only
+    INTERVIEW_ENABLED = os.environ.get("INTERVIEW_ENABLED", "1") == "1"  # 0 = written-only
 
-    # Timing (seconds) — PR: 1hr main, 1min/MCQ, 2min/interview question
+    # Which roles the public registration page may create (admin can widen).
+    REGISTRATION_ROLES = ["candidate"]
+
+    # Timing (seconds) — 1hr overall, 3min/written question, 2min/interview question
     ASSESSMENT_TIME_LIMIT = 60 * 60
-    MCQ_TIME_LIMIT = 60
-    INTERVIEW_TIME_LIMIT = 60 * 60
+    WRITTEN_QUESTION_TIME = 180
     INTERVIEW_QUESTION_TIME = 120
+
+    # --- Ask MERTI live AI (optional; falls back to the offline engine) ---
+    ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
+    ASK_MODEL = os.environ.get("ASK_MODEL", "claude-haiku-5-5")
 
     # --- OTP ---
     OTP_TTL = 300                    # 5 minutes

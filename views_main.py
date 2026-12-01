@@ -1,17 +1,21 @@
-"""Dashboard, profile, resume management, attempts & analysis, admin content."""
+"""Dashboard, profile, resume, attempts & analysis, the Ask-MERTI assistant,
+and administrator tools: content CRUD, reporting, configuration, master access."""
 import json
 from collections import defaultdict
 
 from flask import (Blueprint, render_template, request, redirect, url_for,
-                   flash, current_app, abort)
+                   flash, current_app, abort, jsonify)
 
 from models import (db, User, Question, AssessmentSession, Report, Review,
-                    ROLES, REVIEWER_ROLES)
+                    LearningTask, ROLES, REVIEWER_ROLES)
 from content import ASSESSMENT_TYPES, COMPETENCIES, competency_name
 from engine import suggest_assessments
 from resume import save_resume, analyze_skills
+from ai_assist import answer_platform_question, ask_llm
 from security import (login_required, roles_required, current_user,
-                      save_profile_picture)
+                      save_profile_picture, impersonate, stop_impersonating,
+                      rate_limited, record_attempt)
+from settings import cfg, set_cfg, editable_view, EDITABLE
 
 main_bp = Blueprint("main", __name__)
 
@@ -27,10 +31,13 @@ def dashboard():
         in_progress = (AssessmentSession.query
                        .filter_by(user_id=user.id, status="in_progress")
                        .order_by(AssessmentSession.started_at.desc()).first())
+        tasks = (LearningTask.query.filter_by(candidate_id=user.id)
+                 .order_by(LearningTask.status, LearningTask.created_at.desc()).all())
         return render_template("dashboard_candidate.html",
                                assessment_types=ASSESSMENT_TYPES, reports=reports,
                                suggestions=suggestions, in_progress=in_progress,
-                               latest=reports[0] if reports else None, user=user)
+                               latest=reports[0] if reports else None, user=user,
+                               tasks=tasks, written_q=cfg("WRITTEN_QUESTIONS"))
 
     candidates = User.query.filter_by(role="candidate").order_by(User.first_name).all()
     rows = []
@@ -39,7 +46,10 @@ def dashboard():
                   .order_by(Report.created_at.desc()).first())
         completed = AssessmentSession.query.filter_by(
             user_id=c.id, status="completed").count()
-        rows.append({"candidate": c, "latest": latest, "completed": completed})
+        open_tasks = LearningTask.query.filter(
+            LearningTask.candidate_id == c.id, LearningTask.status != "done").count()
+        rows.append({"candidate": c, "latest": latest, "completed": completed,
+                     "open_tasks": open_tasks})
     stats = None
     if user.role == "admin":
         stats = {"users": User.query.count(), "candidates": len(candidates),
@@ -49,7 +59,34 @@ def dashboard():
 
 
 # ---------------------------------------------------------------------------
-# Profile (information only — history lives under Assessments & Analysis)
+# Ask MERTI — dashboard voice/text assistant (spoken answers in the browser)
+# ---------------------------------------------------------------------------
+@main_bp.route("/assistant/ask", methods=["POST"])
+@login_required
+def assistant_ask():
+    data = request.get_json(silent=True) or {}
+    question = (data.get("question") or request.form.get("question") or "").strip()[:600]
+    if not question:
+        return jsonify({"question": "", "answer": answer_platform_question(""), "mode": "offline"})
+
+    # Per-user throttle so a public deployment can't run up API costs.
+    key = f"ask|{current_user().id}"
+    if rate_limited(key):
+        return jsonify({"question": question, "mode": "limited",
+                        "answer": "You're asking quickly. Give me a moment and try again."}), 429
+    record_attempt(key)
+
+    history = data.get("history") if isinstance(data.get("history"), list) else []
+    reply = ask_llm(question, history, api_key=current_app.config.get("ANTHROPIC_API_KEY"),
+                    model=current_app.config.get("ASK_MODEL"))
+    if reply:
+        return jsonify({"question": question, "answer": reply, "mode": "live"})
+    return jsonify({"question": question, "answer": answer_platform_question(question),
+                    "mode": "offline"})
+
+
+# ---------------------------------------------------------------------------
+# Profile
 # ---------------------------------------------------------------------------
 @main_bp.route("/profile")
 @main_bp.route("/profile/<int:user_id>")
@@ -93,7 +130,7 @@ def edit_profile():
 
 
 # ---------------------------------------------------------------------------
-# Resume management (candidate) — upload, analyse, review & cancel skills
+# Resume management (candidate)
 # ---------------------------------------------------------------------------
 @main_bp.route("/resume/skills")
 @roles_required("candidate")
@@ -130,8 +167,7 @@ def resume_upload():
 def resume_skill_remove():
     user = current_user()
     skill = (request.form.get("skill") or "").strip()
-    skills = [s for s in user.resume_skills if s != skill]
-    user.resume_skills = skills
+    user.resume_skills = [s for s in user.resume_skills if s != skill]
     db.session.commit()
     flash(f"Removed “{skill}”.", "success")
     return redirect(url_for("main.resume_skills"))
@@ -153,7 +189,7 @@ def resume_skill_add():
 
 
 # ---------------------------------------------------------------------------
-# Assessments & Analysis (attempts grouped by type, per-attempt reports + feedback)
+# Assessments & Analysis
 # ---------------------------------------------------------------------------
 def _attempts_view(candidate, viewer):
     sessions = (AssessmentSession.query.filter_by(user_id=candidate.id)
@@ -164,12 +200,14 @@ def _attempts_view(candidate, viewer):
         feedback = (Review.query.filter_by(session_id=s.id)
                     .order_by(Review.created_at.desc()).all())
         grouped[s.type_key].append({"session": s, "feedback": feedback})
-    # order groups by assessment catalogue
     ordered = [(k, ASSESSMENT_TYPES.get(k, {"name": k}), grouped[k])
                for k in ASSESSMENT_TYPES if k in grouped]
+    tasks = (LearningTask.query.filter_by(candidate_id=candidate.id)
+             .order_by(LearningTask.created_at.desc()).all())
     return render_template("assessments_analysis.html", candidate=candidate,
                            groups=ordered, viewer=viewer,
-                           assessment_types=ASSESSMENT_TYPES)
+                           assessment_types=ASSESSMENT_TYPES,
+                           competencies=COMPETENCIES, tasks=tasks)
 
 
 @main_bp.route("/me/assessments")
@@ -189,7 +227,7 @@ def candidate_assessments(user_id):
 
 
 # ---------------------------------------------------------------------------
-# Admin content management
+# Admin — assessment content CRUD (written prompts)
 # ---------------------------------------------------------------------------
 @main_bp.route("/admin/content")
 @roles_required("admin")
@@ -199,35 +237,66 @@ def admin_content():
     for q in questions:
         by_comp[q.competency].append(q)
     return render_template("admin_content.html", by_comp=by_comp,
-                           competencies=COMPETENCIES, total=len(questions))
+                           competencies=COMPETENCIES, total=len(questions),
+                           assessment_types=ASSESSMENT_TYPES)
+
+
+def _parse_points(raw):
+    """Model points from a textarea: newline or comma separated."""
+    raw = (raw or "").replace(",", "\n")
+    return [p.strip() for p in raw.splitlines() if p.strip()]
 
 
 @main_bp.route("/admin/content/new", methods=["GET", "POST"])
 @roles_required("admin")
 def admin_new_question():
     if request.method == "POST":
-        try:
-            competency = request.form["competency"]
-            skill = (request.form.get("skill") or "").strip() or "General"
-            difficulty = int(request.form["difficulty"])
-            text = (request.form.get("text") or "").strip()
-            options = [(request.form.get(f"opt{i}") or "").strip() for i in range(4)]
-            correct = int(request.form["correct"])
-            explanation = (request.form.get("explanation") or "").strip()
-        except (KeyError, ValueError):
-            flash("Please complete all required fields correctly.", "danger")
-            return redirect(url_for("main.admin_new_question"))
-        if competency not in COMPETENCIES or not text or any(not o for o in options) \
-                or difficulty not in range(1, 6) or correct not in range(4):
-            flash("All fields, four options and a valid difficulty are required.", "danger")
-            return redirect(url_for("main.admin_new_question"))
-        db.session.add(Question(competency=competency, skill=skill, difficulty=difficulty,
-                                text=text, options_json=json.dumps(options),
-                                correct_index=correct, explanation=explanation))
+        competency = request.form.get("competency")
+        difficulty = request.form.get("difficulty")
+        text = (request.form.get("text") or "").strip()
+        points = _parse_points(request.form.get("points"))
+        if competency not in COMPETENCIES or not text \
+                or not (difficulty and difficulty.isdigit() and int(difficulty) in range(1, 6)):
+            flash("A competency, difficulty (1–5) and the question text are required.", "danger")
+            return render_template("admin_edit_question.html", competencies=COMPETENCIES,
+                                   q=None, form=request.form, mode="new")
+        q = Question(competency=competency, skill=competency_name(competency),
+                     difficulty=int(difficulty), text=text)
+        q.model_points = points
+        db.session.add(q)
         db.session.commit()
         flash("Question added to the bank.", "success")
         return redirect(url_for("main.admin_content"))
-    return render_template("admin_new_question.html", competencies=COMPETENCIES)
+    return render_template("admin_edit_question.html", competencies=COMPETENCIES,
+                           q=None, form={}, mode="new")
+
+
+@main_bp.route("/admin/content/<int:qid>/edit", methods=["GET", "POST"])
+@roles_required("admin")
+def admin_edit_question(qid):
+    q = Question.query.get_or_404(qid)
+    if request.method == "POST":
+        competency = request.form.get("competency")
+        difficulty = request.form.get("difficulty")
+        text = (request.form.get("text") or "").strip()
+        points = _parse_points(request.form.get("points"))
+        if competency not in COMPETENCIES or not text \
+                or not (difficulty and difficulty.isdigit() and int(difficulty) in range(1, 6)):
+            flash("A competency, difficulty (1–5) and the question text are required.", "danger")
+            return render_template("admin_edit_question.html", competencies=COMPETENCIES,
+                                   q=q, form=request.form, mode="edit")
+        q.competency = competency
+        q.skill = competency_name(competency)
+        q.difficulty = int(difficulty)
+        q.text = text
+        q.model_points = points
+        db.session.commit()
+        flash("Question updated.", "success")
+        return redirect(url_for("main.admin_content"))
+    form = {"competency": q.competency, "difficulty": q.difficulty, "text": q.text,
+            "points": "\n".join(q.model_points)}
+    return render_template("admin_edit_question.html", competencies=COMPETENCIES,
+                           q=q, form=form, mode="edit")
 
 
 @main_bp.route("/admin/content/<int:qid>/delete", methods=["POST"])
@@ -238,3 +307,148 @@ def admin_delete_question(qid):
     db.session.commit()
     flash("Question removed.", "success")
     return redirect(url_for("main.admin_content"))
+
+
+# ---------------------------------------------------------------------------
+# Admin — platform reporting authority
+# ---------------------------------------------------------------------------
+@main_bp.route("/admin/reporting")
+@roles_required("admin")
+def admin_reporting():
+    reports = Report.query.all()
+    comp_totals = defaultdict(lambda: [0.0, 0])
+    for r in reports:
+        for c, v in r.skill_scores.items():
+            comp_totals[c][0] += v
+            comp_totals[c][1] += 1
+    comp_avg = [{"key": c, "name": competency_name(c), "avg": round(t[0] / t[1]),
+                 "n": t[1]} for c, t in comp_totals.items() if t[1]]
+    comp_avg.sort(key=lambda d: d["avg"])
+    overall_avg = round(sum(r.overall_score for r in reports) / len(reports)) if reports else 0
+
+    level_counts = defaultdict(int)
+    for r in reports:
+        level_counts[r.level] += 1
+
+    recent = (Report.query.order_by(Report.created_at.desc()).limit(12).all())
+    totals = {
+        "candidates": User.query.filter_by(role="candidate").count(),
+        "assessors": User.query.filter_by(role="assessor").count(),
+        "mentors": User.query.filter_by(role="mentor").count(),
+        "completed": AssessmentSession.query.filter_by(status="completed").count(),
+        "in_progress": AssessmentSession.query.filter_by(status="in_progress").count(),
+        "reviews": Review.query.count(),
+        "tasks": LearningTask.query.count(),
+        "reports": len(reports),
+        "overall_avg": overall_avg,
+    }
+    return render_template("admin_reporting.html", totals=totals, comp_avg=comp_avg,
+                           level_counts=dict(level_counts), recent=recent,
+                           assessment_types=ASSESSMENT_TYPES)
+
+
+# ---------------------------------------------------------------------------
+# Admin — runtime configuration
+# ---------------------------------------------------------------------------
+@main_bp.route("/admin/config", methods=["GET", "POST"])
+@roles_required("admin")
+def admin_config():
+    if request.method == "POST":
+        for key, (label, ktype, _h) in EDITABLE.items():
+            if ktype == "bool":
+                set_cfg(key, "1" if request.form.get(key) == "on" else "0")
+            else:
+                if key in request.form:
+                    set_cfg(key, request.form.get(key).strip())
+        flash("Configuration saved.", "success")
+        return redirect(url_for("main.admin_config"))
+    return render_template("admin_config.html", settings=editable_view())
+
+
+# ---------------------------------------------------------------------------
+# Admin — user management & master access to the three role logins
+# ---------------------------------------------------------------------------
+@main_bp.route("/admin/users")
+@roles_required("admin")
+def admin_users():
+    users = User.query.order_by(User.role, User.first_name).all()
+    grouped = defaultdict(list)
+    for u in users:
+        grouped[u.role].append(u)
+    return render_template("admin_users.html", grouped=grouped, roles=ROLES)
+
+
+@main_bp.route("/admin/users/new", methods=["POST"])
+@roles_required("admin")
+def admin_user_new():
+    import re
+    first = (request.form.get("first_name") or "").strip()
+    last = (request.form.get("last_name") or "").strip()
+    username = (request.form.get("username") or "").strip()
+    mobile = (request.form.get("mobile") or "").strip()
+    role = request.form.get("role") or ""
+    password = request.form.get("password") or ""
+    errors = []
+    if role not in ("assessor", "mentor", "admin", "candidate"):
+        errors.append("Choose a valid role.")
+    if not re.match(r"^[a-zA-Z0-9_.]{3,32}$", username):
+        errors.append("Username must be 3–32 characters.")
+    if not first or not last:
+        errors.append("First and last name are required.")
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters.")
+    if User.query.filter_by(username=username).first():
+        errors.append("That username is taken.")
+    if mobile and User.query.filter_by(mobile=mobile).first():
+        errors.append("That mobile number is already registered.")
+    if errors:
+        for e in errors:
+            flash(e, "danger")
+        return redirect(url_for("main.admin_users"))
+    u = User(username=username, first_name=first, last_name=last,
+             email=f"{username}@{current_app.config['EMAIL_DOMAIN']}",
+             mobile=mobile or "0000000000", role=role, consent=True)
+    u.set_password(password)
+    db.session.add(u)
+    db.session.commit()
+    flash(f"Created {ROLES.get(role, role)} account “{username}”.", "success")
+    return redirect(url_for("main.admin_users"))
+
+
+@main_bp.route("/admin/users/<int:uid>/password", methods=["POST"])
+@roles_required("admin")
+def admin_reset_password(uid):
+    u = User.query.get_or_404(uid)
+    new_pw = request.form.get("password") or ""
+    if len(new_pw) < 8:
+        flash("New password must be at least 8 characters.", "danger")
+        return redirect(url_for("main.admin_users"))
+    u.set_password(new_pw)
+    db.session.commit()
+    flash(f"Password reset for “{u.username}”.", "success")
+    return redirect(url_for("main.admin_users"))
+
+
+@main_bp.route("/admin/users/<int:uid>/impersonate", methods=["POST"])
+@roles_required("admin")
+def admin_impersonate(uid):
+    admin = current_user()
+    master = request.form.get("master_password") or ""
+    if not admin.check_password(master):
+        flash("Master password incorrect. Access denied.", "danger")
+        return redirect(url_for("main.admin_users"))
+    target = User.query.get_or_404(uid)
+    if target.id == admin.id:
+        flash("You are already signed in as yourself.", "warning")
+        return redirect(url_for("main.admin_users"))
+    impersonate(target)
+    flash(f"You are now signed in as {target.full_name} ({target.role_label}).", "success")
+    return redirect(url_for("main.dashboard"))
+
+
+@main_bp.route("/admin/stop-impersonating", methods=["POST"])
+@login_required
+def admin_stop_impersonating():
+    if stop_impersonating():
+        flash("Returned to your administrator account.", "success")
+    return redirect(url_for("main.admin_users"))

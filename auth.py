@@ -8,6 +8,7 @@ from models import db, User, Otp, ROLES
 from security import (login_user, logout_user, current_user, save_profile_picture,
                       rate_limited, record_attempt, clear_attempts, generate_otp)
 from resume import save_resume, analyze_skills
+from settings import cfg
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -92,7 +93,7 @@ def forgot():
             db.session.commit()
             demo_code = code  # In production this is sent by SMS, not shown.
         flask_session["otp_mobile"] = mobile
-        if current_app.config["OTP_DEMO_MODE"] and demo_code:
+        if cfg("OTP_DEMO_MODE") and demo_code:
             flash(f"Demo mode — your OTP is {demo_code} (normally sent by SMS).", "warning")
         else:
             flash("If that mobile is registered, an OTP has been sent.", "success")
@@ -151,6 +152,11 @@ def register():
     if current_user():
         return redirect(url_for("main.dashboard"))
 
+    allowed_roles = cfg("REGISTRATION_ROLES") or ["candidate"]
+    reg_roles = {k: v for k, v in ROLES.items() if k in allowed_roles}
+    if not reg_roles:
+        reg_roles = {"candidate": ROLES["candidate"]}
+
     form = {}
     if request.method == "POST":
         form = {
@@ -171,7 +177,7 @@ def register():
             errors.append("Username must be 3–32 characters (letters, numbers, _ or .).")
         if not MOBILE_RE.match(form["mobile"]):
             errors.append("Enter a valid mobile number.")
-        if form["role"] not in ROLES:
+        if form["role"] not in reg_roles:
             errors.append("Please choose a valid role.")
         if _password_issues(password):
             errors.append("Password needs " + ", ".join(_password_issues(password)) + ".")
@@ -206,7 +212,7 @@ def register():
         if errors:
             for e in errors:
                 flash(e, "danger")
-            return render_template("register.html", roles=ROLES, form=form)
+            return render_template("register.html", roles=reg_roles, form=form)
 
         user = User(
             first_name=form["first_name"], last_name=form["last_name"],
@@ -227,7 +233,7 @@ def register():
         flash("Your account has been created.", "success")
         return redirect(url_for("main.dashboard"))
 
-    return render_template("register.html", roles=ROLES, form=form)
+    return render_template("register.html", roles=reg_roles, form=form)
 
 
 @auth_bp.route("/logout", methods=["POST"])
