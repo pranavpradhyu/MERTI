@@ -9,6 +9,43 @@
   {% if not is_owner %}<a class="btn btn-ghost" href="{{ url_for('main.profile', user_id=candidate.id) }}">← Profile</a>{% endif %}
 </div>
 
+{% if is_staff and viewer.role in ['mentor','admin'] %}
+<div class="card" style="border-left:4px solid var(--accent)">
+  <h2>Development plan</h2>
+  <p class="muted small">Assign and track learning work for {{ candidate.first_name }}.</p>
+  {% if tasks %}
+    <div style="margin-top:8px">
+      {% for t in tasks %}
+        <div class="task-row {{ 'done' if t.status=='done' }}">
+          <div><strong>{{ t.title }}</strong> <span class="badge level">{{ t.status_label }}</span>
+            {% if t.competency %}<span class="chip">{{ t.competency.replace('_',' ')|title }}</span>{% endif %}
+            {% if t.detail %}<div class="muted small" style="margin-top:3px">{{ t.detail }}</div>{% endif %}
+            <div class="muted small">by {{ t.mentor.full_name }}{% if t.due_date %} · due {{ t.due_date.strftime('%d %b %Y') }}{% endif %}</div></div>
+          <form method="post" action="{{ url_for('reviews.delete_task', tid=t.id) }}" class="inline-form"
+                onsubmit="return confirm('Remove this task?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="btn btn-sm btn-ghost">Remove</button></form>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}<p class="muted small">No tasks assigned yet.</p>{% endif %}
+  <form method="post" action="{{ url_for('reviews.assign_task', user_id=candidate.id) }}" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid cols-2">
+      <div><label>Task</label><input name="title" required placeholder="e.g. Practise market-sizing drills"></div>
+      <div><label>Competency</label>
+        <select name="competency"><option value="">(general)</option>
+          {% for key, c in competencies.items() %}<option value="{{ key }}">{{ c.name }}</option>{% endfor %}</select></div>
+    </div>
+    <label style="margin-top:8px">Detail</label>
+    <textarea name="detail" placeholder="What to do, and what good looks like…" style="min-height:70px"></textarea>
+    <label style="margin-top:8px">Due date (optional)</label>
+    <input type="date" name="due_date" style="max-width:200px">
+    <button class="btn btn-primary" type="submit" style="margin-top:10px">Assign task</button>
+  </form>
+</div>
+{% endif %}
+
 {% if not groups %}
   <div class="card"><p class="muted">No assessments attempted yet.
     {% if is_owner %}<a href="{{ url_for('main.dashboard') }}">Start one →</a>{% endif %}</p></div>
@@ -20,9 +57,7 @@
       <div><h2 style="margin:0">{{ meta.name }}</h2>
         <span class="muted small">{{ attempts|length }} attempt(s)</span></div>
       {% if is_owner %}
-        <form method="post" action="{{ url_for('assess.start', type_key=key) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button class="btn btn-sm btn-primary">Re-attempt →</button></form>
+        <a class="btn btn-sm btn-primary" href="{{ url_for('assess.instructions', type_key=key) }}">Re-attempt →</a>
       {% endif %}
     </div>
 
@@ -46,26 +81,37 @@
             <a class="btn btn-sm btn-ghost" href="{{ url_for('assess.report', sid=s.id) }}">Open full analysis report →</a>
 
             <div class="divider"></div>
-            <strong class="small">Feedback from evaluators</strong>
+            <strong class="small">Evaluator oversight</strong>
             {% if a.feedback %}
               {% for r in a.feedback %}
                 <div style="padding:9px 0;border-bottom:1px solid var(--line)">
                   <div class="between"><span><strong>{{ r.reviewer.full_name }}</strong>
-                    <span class="badge role-{{ r.reviewer_role }}">{{ r.reviewer.role_label }}</span></span>
+                    <span class="badge role-{{ r.reviewer_role }}">{{ r.reviewer.role_label }}</span>
+                    {% if r.decision_label %}<span class="chip">{{ r.decision_label }}</span>{% endif %}</span>
                     <span class="muted small">{% if r.rating %}{{ '★' * r.rating }} · {% endif %}{{ r.created_at.strftime('%d %b') }}</span></div>
                   <p class="small" style="margin:4px 0 0">{{ r.comment }}</p></div>
               {% endfor %}
-            {% else %}<p class="muted small">No feedback yet.</p>{% endif %}
+            {% else %}<p class="muted small">No oversight recorded yet.</p>{% endif %}
 
-            {% if is_staff %}
+            {% if is_staff and viewer.role == 'assessor' %}
               <form method="post" action="{{ url_for('reviews.review_session', sid=s.id) }}" style="margin-top:12px">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <div class="flex" style="align-items:flex-start">
-                  <select name="rating" style="max-width:150px"><option value="">No rating</option>
-                    {% for i in range(5,0,-1) %}<option value="{{ i }}">{{ '★' * i }}</option>{% endfor %}</select>
-                </div>
-                <textarea name="comment" placeholder="Add your feedback on this attempt…" required style="margin-top:8px;min-height:80px"></textarea>
-                <button class="btn btn-sm btn-primary" type="submit" style="margin-top:8px">Submit feedback</button>
+                <select name="decision">
+                  <option value="validated">AI result validated</option>
+                  <option value="adjust_up">Calibrate upward</option>
+                  <option value="adjust_down">Calibrate downward</option>
+                  <option value="flagged">Flag for review</option>
+                </select>
+                <textarea name="comment" placeholder="Professional judgement on the evidence…" required style="margin-top:8px;min-height:80px"></textarea>
+                <button class="btn btn-sm btn-primary" type="submit" style="margin-top:8px">Record calibration</button>
+              </form>
+            {% elif is_staff %}
+              <form method="post" action="{{ url_for('reviews.review_session', sid=s.id) }}" style="margin-top:12px">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <select name="rating" style="max-width:150px"><option value="">No rating</option>
+                  {% for i in range(5,0,-1) %}<option value="{{ i }}">{{ '★' * i }}</option>{% endfor %}</select>
+                <textarea name="comment" placeholder="{{ 'Development guidance…' if viewer.role=='mentor' else 'Oversight note…' }}" required style="margin-top:8px;min-height:80px"></textarea>
+                <button class="btn btn-sm btn-primary" type="submit" style="margin-top:8px">Submit</button>
               </form>
             {% endif %}
           {% elif s.status == 'in_progress' and is_owner %}

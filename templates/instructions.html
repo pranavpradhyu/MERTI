@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Before you begin{% endblock %}
+{% block container_class %}mid{% endblock %}
+{% block content %}
+{% macro fmt(sec) %}{{ (sec // 60) }} min{% if sec % 60 %} {{ sec % 60 }}s{% endif %}{% endmacro %}
+<div class="pagehead between">
+  <div><h1>Before you begin</h1>
+    <p class="muted">{{ meta.name }}</p></div>
+  <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">← Dashboard</a>
+</div>
+
+<div class="card pad-lg">
+  <p>{{ meta.description }}</p>
+
+  <h2 style="margin-top:18px">How this assessment works</h2>
+  <ol class="rec" style="margin-top:8px">
+    <li><strong>Adaptive written phase.</strong> You'll answer {{ written_q }} open questions in your own
+      words. There are no multiple-choice options — write a short, structured answer. <em>Each next
+      question is chosen from your previous answer:</em> strong, on-point answers are probed more deeply,
+      and thinner ones move you to a new area.</li>
+    {% if interview_enabled %}
+    <li><strong>AI interview.</strong> {{ interview_q }} questions with your camera and microphone on. The AI
+      reads each question aloud, listens to your spoken answer, and evaluates it. You can type instead if
+      you prefer, and you can skip the interview if you hit trouble.</li>
+    {% endif %}
+    <li><strong>Instant analysis report.</strong> You'll get strengths, development areas, a per-competency
+      breakdown and tailored recommendations — reviewed and calibrated afterwards by an assessor and mentor.</li>
+  </ol>
+
+  <h2 style="margin-top:18px">Timing &amp; rules</h2>
+  <div class="grid cols-3" style="margin-top:10px">
+    <div class="card stat" style="margin:0"><div class="n">{{ fmt(overall) }}</div><div class="l">Overall limit</div></div>
+    <div class="card stat" style="margin:0"><div class="n">{{ fmt(written_time) }}</div><div class="l">Per written question</div></div>
+    {% if interview_enabled %}
+    <div class="card stat" style="margin:0"><div class="n">{{ fmt(interview_time) }}</div><div class="l">Per interview question</div></div>
+    {% endif %}
+  </div>
+  <ul class="rec" style="margin-top:14px">
+    <li>The overall timer starts when you begin and does not pause — finish in one sitting.</li>
+    <li>When a question's timer runs out it is submitted automatically, so keep answers focused.</li>
+    <li>Don't refresh or leave the page mid-question; your progress is saved as you submit each answer.</li>
+    {% if interview_enabled %}<li>Allow camera and microphone access when prompted for the interview phase.</li>{% endif %}
+    <li>This is your own work — answer honestly; your result is reviewed by a qualified assessor.</li>
+  </ul>
+
+  <h2 style="margin-top:18px">What's assessed</h2>
+  <div style="margin-top:8px">
+    {% for c in meta.competencies %}
+      <span class="chip">{{ competencies[c].name }}</span>
+    {% endfor %}
+  </div>
+
+  {% if needs_resume %}
+    <div class="support-bar" style="margin-top:18px">
+      This assessment is personalised to your resume. Please
+      <a href="{{ url_for('main.resume_skills') }}">upload and analyse your resume</a> first.
+    </div>
+  {% else %}
+    <form method="post" action="{{ url_for('assess.start', type_key=type_key) }}" style="margin-top:22px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-block" type="submit">I'm ready — start the assessment →</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

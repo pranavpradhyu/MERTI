@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Configuration{% endblock %}
+{% block container_class %}mid{% endblock %}
+{% block content %}
+<div class="pagehead between">
+  <div><h1>Platform configuration</h1>
+    <p class="muted">Changes apply immediately to new assessments across the platform.</p></div>
+  <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">← Dashboard</a>
+</div>
+
+<div class="card pad-lg">
+  <form method="post" action="{{ url_for('main.admin_config') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% for s in settings %}
+      <div style="padding:12px 0;border-bottom:1px solid var(--line)">
+        <label for="{{ s.key }}" style="margin:0">{{ s.label }}</label>
+        <div class="muted small" style="margin-bottom:6px">{{ s.help }}</div>
+        {% if s.type == 'bool' %}
+          <label class="switch"><input type="checkbox" name="{{ s.key }}" {{ 'checked' if s.value }}>
+            <span>Enabled</span></label>
+        {% elif s.type == 'int' %}
+          <input type="number" id="{{ s.key }}" name="{{ s.key }}" value="{{ s.value }}" style="max-width:220px">
+        {% else %}
+          <input type="text" id="{{ s.key }}" name="{{ s.key }}" value="{{ s.value }}" style="max-width:360px">
+        {% endif %}
+      </div>
+    {% endfor %}
+    <button class="btn btn-primary" type="submit" style="margin-top:16px">Save configuration</button>
+  </form>
+</div>
+{% endblock %}
