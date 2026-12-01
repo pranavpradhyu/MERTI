@@ -11,7 +11,7 @@ from models import (db, User, Question, AssessmentSession, Report, Review,
 from content import ASSESSMENT_TYPES, COMPETENCIES, competency_name
 from engine import suggest_assessments
 from resume import save_resume, analyze_skills
-from ai_assist import answer_platform_question, ask_llm
+from ai_assist import answer_platform_question, ask_llm, resolve_llm
 from security import (login_required, roles_required, current_user,
                       save_profile_picture, impersonate, stop_impersonating,
                       rate_limited, record_attempt)
@@ -77,8 +77,8 @@ def assistant_ask():
     record_attempt(key)
 
     history = data.get("history") if isinstance(data.get("history"), list) else []
-    reply = ask_llm(question, history, api_key=current_app.config.get("ANTHROPIC_API_KEY"),
-                    model=current_app.config.get("ASK_MODEL"))
+    provider, api_key, model = resolve_llm(current_app.config)
+    reply = ask_llm(question, history, provider=provider, api_key=api_key, model=model)
     if reply:
         return jsonify({"question": question, "answer": reply, "mode": "live"})
     return jsonify({"question": question, "answer": answer_platform_question(question),

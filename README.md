@@ -73,7 +73,7 @@ in Chrome (a typed-answer fallback is always available).
   off for everyone from the admin configuration page.
 
 **Ask MERTI (voice assistant)**
-- Powered by a **live LLM** (Anthropic Messages API) when `ANTHROPIC_API_KEY` is set, so it
+- Powered by a **live LLM** — **Groq** (free tier, `GROQ_API_KEY`) or Anthropic (`ANTHROPIC_API_KEY`) — so it
   answers any question conversationally and remembers the last few turns; without a key it
   falls back to a built-in offline engine with a fixed set of topics.
 - A Claude-style voice assistant on the candidate dashboard: a glowing orb ringed by waves
@@ -166,8 +166,10 @@ but scored from the transcript only. Each function is a drop-in point for a host
 | `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
 | `DATABASE_URL` | local SQLite file | Database connection string |
 | `OTP_DEMO_MODE` | `1` | Show the OTP on screen instead of sending SMS |
-| `ANTHROPIC_API_KEY` | unset | Enables live AI answers in Ask MERTI (server-side only) |
-| `ASK_MODEL` | `claude-haiku-5-5` | Model used by Ask MERTI |
+| `GROQ_API_KEY` | unset | Enables live AI in Ask MERTI via Groq's free tier (server-side only) |
+| `ANTHROPIC_API_KEY` | unset | Alternative provider for Ask MERTI |
+| `LLM_PROVIDER` | auto | Force `groq` or `anthropic` when both keys are set |
+| `ASK_MODEL` | provider default | Model override (Groq default `llama-3.3-70b-versatile`) |
 | `INTERVIEW_ENABLED` | `1` | Set `0` for written-only assessments |
 | `SUPPORT_EMAIL` / `ADMIN_EMAIL` | `support@merti.io` / `admin@merti.io` | Contacts shown on the interview screen |
 

@@ -217,8 +217,30 @@ def _platform_facts():
     return "\n".join("- " + e["answer"] for e in PLATFORM_FAQ)
 
 
-def ask_llm(question, history=None, api_key=None, model=None, timeout=20):
-    """Real LLM answer via the Anthropic Messages API (stdlib only).
+DEFAULT_MODELS = {"groq": "llama-3.3-70b-versatile", "anthropic": "claude-haiku-5-5"}
+
+
+def resolve_llm(config):
+    """Pick the provider from configuration. Returns (provider, api_key, model)
+    or (None, None, None) when no key is set. Groq is preferred when both are."""
+    forced = (config.get("LLM_PROVIDER") or "").lower()
+    groq, anth = config.get("GROQ_API_KEY"), config.get("ANTHROPIC_API_KEY")
+    if forced == "anthropic" and anth:
+        provider, key = "anthropic", anth
+    elif forced == "groq" and groq:
+        provider, key = "groq", groq
+    elif groq:
+        provider, key = "groq", groq
+    elif anth:
+        provider, key = "anthropic", anth
+    else:
+        return None, None, None
+    return provider, key, config.get("ASK_MODEL") or DEFAULT_MODELS[provider]
+
+
+def ask_llm(question, history=None, provider=None, api_key=None, model=None, timeout=20):
+    """Real LLM answer via Groq (OpenAI-compatible) or the Anthropic Messages API,
+    using only the standard library.
 
     Returns the reply text, or None if no key is configured or the call fails,
     so the caller can fall back to the offline keyword engine.
@@ -227,14 +249,14 @@ def ask_llm(question, history=None, api_key=None, model=None, timeout=20):
     import urllib.request
     import urllib.error
 
-    if not api_key:
+    if not api_key or provider not in ("groq", "anthropic"):
         return None
     messages = []
     for turn in (history or [])[-6:]:
         role, content = turn.get("role"), str(turn.get("content") or "")[:1500]
         if role in ("user", "assistant") and content.strip():
             messages.append({"role": role, "content": content})
-    # The API requires alternating roles starting with "user".
+    # Keep roles alternating and starting with "user".
     cleaned = []
     for m in messages:
         if cleaned and cleaned[-1]["role"] == m["role"]:
@@ -247,22 +269,32 @@ def ask_llm(question, history=None, api_key=None, model=None, timeout=20):
         cleaned.pop()
     cleaned.append({"role": "user", "content": question})
 
-    body = _json.dumps({
-        "model": model or "claude-haiku-5-5",
-        "max_tokens": 400,
-        "system": ASK_SYSTEM_PROMPT.format(facts=_platform_facts()),
-        "messages": cleaned,
-    }).encode()
-    req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages", data=body, method="POST",
-        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01",
-                 "content-type": "application/json"})
+    system = ASK_SYSTEM_PROMPT.format(facts=_platform_facts())
+    headers = {"content-type": "application/json", "user-agent": "MERTI/1.0"}
+    if provider == "groq":
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers["authorization"] = "Bearer " + api_key
+        payload = {"model": model or DEFAULT_MODELS["groq"], "max_tokens": 400,
+                   "temperature": 0.4,
+                   "messages": [{"role": "system", "content": system}] + cleaned}
+    else:
+        url = "https://api.anthropic.com/v1/messages"
+        headers["x-api-key"] = api_key
+        headers["anthropic-version"] = "2023-06-01"
+        payload = {"model": model or DEFAULT_MODELS["anthropic"], "max_tokens": 400,
+                   "system": system, "messages": cleaned}
+
+    req = urllib.request.Request(url, data=_json.dumps(payload).encode(),
+                                 method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = _json.loads(resp.read().decode())
-        text = "".join(b.get("text", "") for b in data.get("content", [])
-                       if b.get("type") == "text").strip()
-        return text or None
+        if provider == "groq":
+            text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        else:
+            text = "".join(b.get("text", "") for b in data.get("content", [])
+                           if b.get("type") == "text")
+        return (text or "").strip() or None
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         return None
 

@@ -42,8 +42,10 @@ class Config:
     INTERVIEW_QUESTION_TIME = 120
 
     # --- Ask MERTI live AI (optional; falls back to the offline engine) ---
+    GROQ_API_KEY = os.environ.get("GROQ_API_KEY")            # free tier available
     ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
-    ASK_MODEL = os.environ.get("ASK_MODEL", "claude-haiku-5-5")
+    LLM_PROVIDER = os.environ.get("LLM_PROVIDER")            # optional: "groq" | "anthropic"
+    ASK_MODEL = os.environ.get("ASK_MODEL")                  # optional model override
 
     # --- OTP ---
     OTP_TTL = 300                    # 5 minutes
