@@ -7,12 +7,15 @@
   <title>{% block title %}MERTI{% endblock %} · MERTI</title>
   <script>
     // Apply the saved theme before paint to avoid a flash.
+    {% if request.endpoint != 'auth.login' %}
     (function(){ try{ var t=localStorage.getItem('merti-theme');
       if(t) document.documentElement.setAttribute('data-theme', t); }catch(e){} })();
+    {% endif %}
   </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+{% if request.endpoint != 'auth.login' %}
 <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle dark mode" title="Toggle light / dark">
   <span class="theme-sun" aria-hidden="true">
     <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="5" fill="currentColor"/>
@@ -23,6 +26,7 @@
         <line x1="19.8" y1="4.2" x2="18" y2="6"/><line x1="6" y1="18" x2="4.2" y2="19.8"/></g></svg>
   </span>
 </button>
+{% endif %}
 {% if impersonating and real_admin %}
   <div class="impersonation-bar">
     <span>Signed in as <strong>{{ current_user.full_name }}</strong> ({{ current_user.role_label }}) via master access — you are <strong>{{ real_admin.full_name }}</strong>.</span>
@@ -100,6 +104,7 @@
 <script>
   (function(){
     var btn=document.getElementById('themeToggle'), root=document.documentElement;
+    if(!btn) return;
     function cur(){ return root.getAttribute('data-theme')==='dark' ? 'dark':'light'; }
     btn.addEventListener('click',function(){
       var next = cur()==='dark' ? 'light':'dark';
