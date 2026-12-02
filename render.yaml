@@ -10,6 +10,17 @@ services:
         generateValue: true
       - key: COOKIE_SECURE
         value: "1"
+      # Supabase Postgres connection string (Project → Connect → Session pooler).
+      - key: DATABASE_URL
+        sync: false
+      # Supabase Storage for uploads (resumes, pictures, recordings). Optional:
+      # without these, files go to Render's disk and are lost on each deploy.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      # Free LLM for the AI interview (console.groq.com/keys). Optional:
+      # without it the interview uses the built-in heuristic.
       - key: GROQ_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

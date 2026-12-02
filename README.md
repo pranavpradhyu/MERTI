@@ -24,9 +24,8 @@ microphone access. Live speech-to-text uses the browser's Web Speech API, which 
 in Chrome (a typed-answer fallback is always available).
 
 ### Suggested walkthrough
-1. Register a Candidate account (optionally upload a resume to get an AI skill profile).
-2. Try **Ask MERTI** on the dashboard — type or speak a question about the platform and the
-   answer is read back aloud.
+1. On the **landing page**, click **Start Assessment** — it takes you to sign-in.
+2. Register a Candidate account (optionally upload a resume to get an AI skill profile).
 3. Start **Core Consulting Capability**. You first see an **instructions page** (format,
    timing and rules), then the **adaptive written phase** — open questions you answer in your
    own words, each one generated from your previous answer — followed by the AI interview (or
@@ -72,16 +71,15 @@ in Chrome (a typed-answer fallback is always available).
 - The interview can be bypassed per attempt (**Skip interview & view my report**) or switched
   off for everyone from the admin configuration page.
 
-**Ask MERTI (voice assistant)**
-- Powered by a **live LLM** — **Groq** (free tier, `GROQ_API_KEY`) or Anthropic (`ANTHROPIC_API_KEY`) — so it
-  answers any question conversationally and remembers the last few turns; without a key it
-  falls back to a built-in offline engine with a fixed set of topics.
-- A Claude-style voice assistant on the candidate dashboard: a glowing orb ringed by waves
-  that react to the voice as it speaks. Ask **any** question — by typing or by voice — about
-  the platform, the assessments, how the AI is built and central to the product, why the
-  scoring and adaptivity are reliable, how to prepare, the roles, or data security. MERTI
-  **answers aloud and prints the answer line by line** as it speaks. The **close button stops
-  every ongoing operation at once** (speech, listening, the request and the animation).
+**AI interview (live LLM)**
+- The interview is conducted by a **live LLM** — **Groq** (free tier, `GROQ_API_KEY`;
+  Llama 3.3 70B by default) or Anthropic (`ANTHROPIC_API_KEY`). The model asks each question,
+  reads your previous answer, and asks the **next question as a genuine follow-up** to it,
+  then scores each answer 0–100 with feedback.
+- Without an API key, the interview falls back to a transparent rule-based engine (templated
+  follow-ups anchored to your answer + heuristic scoring), so it always runs end-to-end.
+- The candidate answers by typing or by speaking (browser speech-to-text); the question is
+  read aloud and the webcam response is recorded for the assessor to review.
 
 **Dark / light mode**
 - A **sunlight toggle** switches the whole app between light and dark themes; the choice is
@@ -135,7 +133,7 @@ in Chrome (a typed-answer fallback is always available).
 
 ## Tech stack
 
-Flask 3 · Flask-SQLAlchemy · SQLite · Jinja2 · vanilla JavaScript · gunicorn ·
+Flask 3 · Flask-SQLAlchemy · Supabase (PostgreSQL) / SQLite · Jinja2 · vanilla JavaScript · gunicorn · ReportLab ·
 pdfplumber · python-docx
 
 ## Security
@@ -164,12 +162,15 @@ but scored from the transcript only. Each function is a drop-in point for a host
 |----------|---------|---------|
 | `SECRET_KEY` | dev value | Session signing key — set a long random value in production |
 | `COOKIE_SECURE` | `0` | Set `1` behind HTTPS |
-| `DATABASE_URL` | local SQLite file | Database connection string |
+| `DATABASE_URL` | local SQLite file | **Supabase** Postgres connection string in production (Project → Connect → Session pooler). `postgres://` is auto-upgraded to `postgresql://` and SSL is enforced. |
 | `OTP_DEMO_MODE` | `1` | Show the OTP on screen instead of sending SMS |
-| `GROQ_API_KEY` | unset | Enables live AI in Ask MERTI via Groq's free tier (server-side only) |
-| `ANTHROPIC_API_KEY` | unset | Alternative provider for Ask MERTI |
+| `SUPABASE_URL` | unset | Supabase project URL (`https://<ref>.supabase.co`). With the key below, uploads go to Supabase Storage. |
+| `SUPABASE_SERVICE_KEY` | unset | Supabase **service_role** secret key (server-side only; never put it in the repo or the browser) |
+| `SUPABASE_BUCKET` | `merti-files` | Storage bucket name (created automatically as a private bucket) |
+| `GROQ_API_KEY` | unset | Enables the live **AI interview** via Groq's free tier (server-side only) |
+| `ANTHROPIC_API_KEY` | unset | Alternative LLM provider for the AI interview |
 | `LLM_PROVIDER` | auto | Force `groq` or `anthropic` when both keys are set |
-| `ASK_MODEL` | provider default | Model override (Groq default `llama-3.3-70b-versatile`) |
+| `AI_MODEL` | provider default | Model override (Groq default `llama-3.3-70b-versatile`) |
 | `INTERVIEW_ENABLED` | `1` | Set `0` for written-only assessments |
 | `SUPPORT_EMAIL` / `ADMIN_EMAIL` | `support@merti.io` / `admin@merti.io` | Contacts shown on the interview screen |
 
@@ -200,32 +201,29 @@ delete the `instance/*.db` file so it is recreated.
    `COOKIE_SECURE=1`.
 3. Every `git push` to `main` redeploys automatically.
 
-Render's free plan has an ephemeral filesystem, so the SQLite database and uploaded files
-reset on restart. For persistence, attach a disk or point `DATABASE_URL` at Postgres.
+In production the backend uses **Supabase** for two things: **PostgreSQL** (all data) and
+**Storage** (resumes, profile pictures, interview recordings, in a private bucket served only
+through login-protected, short-lived signed links).
+
+### Supabase setup (5 steps)
+1. Create a project at supabase.com (note the database password).
+2. **Database** - *Connect* -> *Session pooler* -> copy the connection string, put your password in
+   place of `[YOUR-PASSWORD]`, and set it as `DATABASE_URL`. Tables and demo data are created on first start.
+3. **Storage** - *Project Settings -> API*: copy the **Project URL** into `SUPABASE_URL` and the
+   **service_role** key into `SUPABASE_SERVICE_KEY`. The `merti-files` bucket is created automatically.
+4. Set those three variables on Render (*Environment*), or in PowerShell for local runs
+   (`$env:DATABASE_URL="..."`).
+5. Verify: `python -m database.check_connection` locally, and open `/health` on the live site -
+   it should show `{"database": "postgresql", "storage": "supabase", "status": "ok"}`.
+
+Without these variables the app still runs: SQLite in `database/local/` and files in `storage/`
+(fine for development, but wiped on Render's free plan).
 
 ## Project structure
 
-```
-merti/
-├── app.py                 # App factory, CSRF guard, headers, error handlers
-├── config.py              # Configuration (env-driven)
-├── models.py              # SQLAlchemy models and roles
-├── security.py            # Auth state, RBAC, CSRF, uploads, rate limiting, OTP
-├── content.py             # Competencies, catalogue, written prompts, follow-ups, platform Q&A
-├── engine.py              # Adaptive written engine, AI interview, scoring, reports, suggestions
-├── ai_assist.py           # Written/interview evaluation, Ask-MERTI matcher, email drafting
-├── resume.py              # Resume text extraction and skill detection
-├── settings.py            # Runtime, admin-editable configuration (overrides config.py)
-├── seed.py                # Written-question bank and demo users
-├── auth.py                # Login, OTP, registration (role-restricted)
-├── views_main.py          # Dashboard, Ask MERTI, profile, resume, analysis, admin tools
-├── views_assessment.py    # Instructions, adaptive written phase, AI interview, report
-├── views_reviews.py       # Assessor calibration, mentor learning tasks
-├── views_messaging.py     # Gmail-style messaging and AI assist
-├── templates/             # Jinja2 templates
-├── static/css/style.css   # Stylesheet
-└── requirements.txt · Procfile · render.yaml
-```
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full, labelled project structure
+(backend / frontend / database / ai / content).
+
 
 ## Maps to the PRD
 

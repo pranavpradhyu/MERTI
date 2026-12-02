@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}MERTI{% endblock %} · MERTI</title>
+  {% set public_auth = request.endpoint in ['auth.login', 'auth.index'] %}
+  {% set assessment_mode = request.endpoint in ['assess.take', 'assess.interview'] %}
+  <script>
+    // Apply the saved theme before paint to avoid a flash.
+    {% if not public_auth %}
+    (function(){ try{ var t=localStorage.getItem('merti-theme');
+      if(t) document.documentElement.setAttribute('data-theme', t); }catch(e){} })();
+    {% endif %}
+  </script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="{% if assessment_mode %}assessment-mode{% endif %}">
+{% if not public_auth and not assessment_mode %}
+<button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle dark mode" title="Toggle light / dark">
+  <span class="theme-sun" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="5" fill="currentColor"/>
+      <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="12" y1="1.5" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22.5"/>
+        <line x1="1.5" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22.5" y2="12"/>
+        <line x1="4.2" y1="4.2" x2="6" y2="6"/><line x1="18" y1="18" x2="19.8" y2="19.8"/>
+        <line x1="19.8" y1="4.2" x2="18" y2="6"/><line x1="6" y1="18" x2="4.2" y2="19.8"/></g></svg>
+  </span>
+</button>
+{% endif %}
+{% if assessment_mode and current_user %}
+  <div class="assess-bar">
+    <span class="brand-mini"><span class="logo">M</span> MERTI</span>
+    <div class="assess-bar-actions">
+      <button class="fs-btn" id="fsBtn" type="button" title="Toggle fullscreen">⛶ Fullscreen</button>
+      <a class="exit-btn" href="{{ url_for('main.dashboard') }}">Save &amp; exit</a>
+    </div>
+  </div>
+  <script>
+    (function(){
+      var b=document.getElementById('fsBtn'); if(!b) return;
+      b.addEventListener('click',function(){
+        try{
+          if(!document.fullscreenElement){ (document.documentElement.requestFullscreen||function(){})(); b.textContent='⛶ Exit fullscreen'; }
+          else{ (document.exitFullscreen||function(){})(); b.textContent='⛶ Fullscreen'; }
+        }catch(e){}
+      });
+      document.addEventListener('fullscreenchange',function(){
+        b.textContent = document.fullscreenElement ? '⛶ Exit fullscreen' : '⛶ Fullscreen'; });
+    })();
+  </script>
+{% endif %}
+{% if impersonating and real_admin %}
+  <div class="impersonation-bar">
+    <span>Signed in as <strong>{{ current_user.full_name }}</strong> ({{ current_user.role_label }}) via master access — you are <strong>{{ real_admin.full_name }}</strong>.</span>
+    <form method="post" action="{{ url_for('main.admin_stop_impersonating') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit">Return to admin</button>
+    </form>
+  </div>
+{% endif %}
+{% if current_user and not assessment_mode %}
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('main.dashboard') }}">
+      <span class="logo">M</span>
+      <span>MERTI<small>CONSULTING ASSESSMENT</small></span>
+    </a>
+    <button class="nav-toggle" id="navToggle" aria-label="Menu">☰</button>
+    <nav class="nav" id="mainNav">
+      <a href="{{ url_for('main.dashboard') }}" class="{{ 'active' if request.endpoint=='main.dashboard' }}">Dashboard</a>
+      <a href="{{ url_for('mail.inbox') }}" class="{{ 'active' if request.blueprint=='mail' }}">
+        Messages{% if unread_count %}<span class="pill">{{ unread_count }}</span>{% endif %}</a>
+      {% if current_user.role == 'admin' %}
+        <a href="{{ url_for('main.admin_content') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('main.admin_content') or request.endpoint in ['main.admin_new_question','main.admin_edit_question'] }}">Content</a>
+        <a href="{{ url_for('main.admin_reporting') }}" class="{{ 'active' if request.endpoint=='main.admin_reporting' }}">Reporting</a>
+        <a href="{{ url_for('main.admin_users') }}" class="{{ 'active' if request.endpoint=='main.admin_users' }}">Users</a>
+        <a href="{{ url_for('main.admin_config') }}" class="{{ 'active' if request.endpoint=='main.admin_config' }}">Config</a>
+      {% endif %}
+      <div class="menu-wrap">
+        <button class="avatar-btn" id="avatarBtn" aria-label="Account menu">
+          {% if current_user.picture %}
+            <img src="{{ url_for('files.serve', kind='uploads', name=current_user.picture) }}" alt="">
+          {% else %}{{ current_user.initials }}{% endif %}
+        </button>
+        <div class="menu" id="accountMenu">
+          <div class="head">
+            <strong>{{ current_user.full_name }}</strong><br>
+            <span class="muted small">{{ current_user.email }}</span><br>
+            <span class="badge role-{{ current_user.role }}" style="margin-top:4px">{{ current_user.role_label }}</span>
+          </div>
+          <a href="{{ url_for('main.profile') }}"><span class="ic">👤</span> Profile</a>
+          <form method="post" action="{{ url_for('auth.logout') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit"><span class="ic">↩</span> Sign out</button>
+          </form>
+        </div>
+      </div>
+    </nav>
+  </header>
+{% endif %}
+
+{% block body %}
+<main class="container {% block container_class %}{% endblock %}">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="flash {{ category }}">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+{% endblock %}
+
+{% if current_user %}
+<script>
+  const ab = document.getElementById('avatarBtn');
+  const menu = document.getElementById('accountMenu');
+  if(ab){ ab.addEventListener('click', e=>{e.stopPropagation(); menu.classList.toggle('open');});
+    document.addEventListener('click', ()=> menu.classList.remove('open')); }
+  const nt = document.getElementById('navToggle'), nav = document.getElementById('mainNav');
+  if(nt){ nt.addEventListener('click', e=>{e.stopPropagation(); nav.classList.toggle('open');}); }
+</script>
+{% endif %}
+<script>
+  (function(){
+    var btn=document.getElementById('themeToggle'), root=document.documentElement;
+    if(!btn) return;
+    function cur(){ return root.getAttribute('data-theme')==='dark' ? 'dark':'light'; }
+    btn.addEventListener('click',function(){
+      var next = cur()==='dark' ? 'light':'dark';
+      if(next==='dark') root.setAttribute('data-theme','dark'); else root.removeAttribute('data-theme');
+      try{ localStorage.setItem('merti-theme', next); }catch(e){}
+    });
+  })();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

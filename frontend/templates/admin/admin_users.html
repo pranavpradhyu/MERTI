@@ -1,0 +1,71 @@
+{% extends "layout/base.html" %}
+{% block title %}Users &amp; access{% endblock %}
+{% block content %}
+<div class="pagehead between">
+  <div><h1>Users &amp; master access</h1>
+    <p class="muted">Create accounts for the three roles, reset passwords, and sign in as any role using your master password.</p></div>
+  <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">← Dashboard</a>
+</div>
+
+<div class="card pad-lg">
+  <h2>Create an account</h2>
+  <p class="muted small">Public sign-up is restricted — create assessor, mentor and administrator accounts here.</p>
+  <form method="post" action="{{ url_for('main.admin_user_new') }}" style="margin-top:10px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="grid cols-3">
+      <div><label>First name</label><input name="first_name" required></div>
+      <div><label>Last name</label><input name="last_name" required></div>
+      <div><label>Role</label>
+        <select name="role" required>
+          {% for key, label in roles.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select></div>
+    </div>
+    <div class="grid cols-3">
+      <div><label>Username</label><input name="username" required></div>
+      <div><label>Mobile</label><input name="mobile" placeholder="optional"></div>
+      <div><label>Temporary password</label><input name="password" type="text" required placeholder="≥ 8 characters"></div>
+    </div>
+    <button class="btn btn-primary" type="submit" style="margin-top:12px">Create account</button>
+  </form>
+</div>
+
+{% for role_key, label in roles.items() %}
+  {% if grouped.get(role_key) %}
+  <div class="card">
+    <h2>{{ label }} <span class="muted small">({{ grouped[role_key]|length }})</span></h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Reset password</th>
+        {% if role_key != 'admin' %}<th>Master access</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for u in grouped[role_key] %}
+          <tr>
+            <td><strong>{{ u.full_name }}</strong></td>
+            <td class="muted small">{{ u.username }}</td>
+            <td class="muted small">{{ u.email }}</td>
+            <td>
+              <form class="inline-form" method="post" action="{{ url_for('main.admin_reset_password', uid=u.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input name="password" type="text" placeholder="new password" style="max-width:150px;display:inline-block">
+                <button class="btn btn-sm btn-dark">Reset</button>
+              </form>
+            </td>
+            {% if role_key != 'admin' %}
+            <td>
+              <form class="inline-form" method="post" action="{{ url_for('main.admin_impersonate', uid=u.id) }}"
+                    onsubmit="return confirm('Sign in as {{ u.full_name }}? You can return to your admin account at any time.')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input name="master_password" type="password" placeholder="master password" style="max-width:150px;display:inline-block">
+                <button class="btn btn-sm btn-primary">Sign in as</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% endif %}
+{% endfor %}
+{% endblock %}

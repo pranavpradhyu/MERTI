@@ -1,0 +1,39 @@
+{% extends "layout/base.html" %}
+{% block title %}Content{% endblock %}
+{% block content %}
+<div class="pagehead between">
+  <div><h1>Assessment content</h1>
+    <p class="muted">{{ total }} adaptive written prompts across {{ by_comp|length }} competencies. Add, edit or delete them.</p></div>
+  <a class="btn btn-primary" href="{{ url_for('main.admin_new_question') }}">+ Add question</a>
+</div>
+
+{% for comp_key, questions in by_comp.items() %}
+  <div class="card">
+    <h2>{{ competencies[comp_key].name if comp_key in competencies else comp_key }}
+      <span class="muted small">({{ questions|length }})</span></h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:52%">Prompt</th><th>Model points</th><th>Diff.</th><th></th></tr></thead>
+      <tbody>
+        {% for q in questions %}
+          <tr>
+            <td>{{ q.text }}</td>
+            <td class="muted small">{{ q.model_points | join(', ') if q.model_points else '—' }}</td>
+            <td><span class="badge level">{{ q.difficulty }}</span></td>
+            <td style="white-space:nowrap">
+              <a class="btn btn-sm btn-dark" href="{{ url_for('main.admin_edit_question', qid=q.id) }}">Edit</a>
+              <form class="inline-form" method="post"
+                    action="{{ url_for('main.admin_delete_question', qid=q.id) }}"
+                    onsubmit="return confirm('Remove this question?')">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-sm btn-danger">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

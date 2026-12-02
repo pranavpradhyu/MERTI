@@ -1,0 +1,77 @@
+{% extends "layout/base.html" %}
+{% block title %}Reporting{% endblock %}
+{% block content %}
+<div class="pagehead between">
+  <div><h1>Platform reporting</h1>
+    <p class="muted">Organisation-wide view of assessment activity and outcomes.</p></div>
+  <a class="btn btn-ghost" href="{{ url_for('main.dashboard') }}">← Dashboard</a>
+</div>
+
+<div class="grid cols-4">
+  <div class="card stat"><div class="n">{{ totals.candidates }}</div><div class="l">Candidates</div></div>
+  <div class="card stat"><div class="n">{{ totals.completed }}</div><div class="l">Completed assessments</div></div>
+  <div class="card stat"><div class="n">{{ totals.overall_avg }}</div><div class="l">Avg overall score</div></div>
+  <div class="card stat"><div class="n">{{ totals.tasks }}</div><div class="l">Learning tasks</div></div>
+</div>
+<div class="grid cols-4">
+  <div class="card stat"><div class="n">{{ totals.assessors }}</div><div class="l">Assessors</div></div>
+  <div class="card stat"><div class="n">{{ totals.mentors }}</div><div class="l">Mentors</div></div>
+  <div class="card stat"><div class="n">{{ totals.in_progress }}</div><div class="l">In progress</div></div>
+  <div class="card stat"><div class="n">{{ totals.reviews }}</div><div class="l">Evaluator reviews</div></div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Average score by competency</h2>
+    {% if comp_avg %}
+      <div style="margin-top:12px">
+        {% for c in comp_avg %}
+          <div style="margin-bottom:14px">
+            <div class="between" style="margin-bottom:5px"><strong>{{ c.name }}</strong>
+              <span class="muted small">{{ c.avg }}/100 · n={{ c.n }}</span></div>
+            <div class="meter"><span style="width:{{ c.avg }}%;{% if c.avg >= 70 %}background:var(--good){% elif c.avg < 50 %}background:var(--bad){% endif %}"></span></div>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="muted small">Lowest competencies are the platform's biggest development opportunities.</p>
+    {% else %}<p class="muted small">No completed assessments yet.</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Capability levels</h2>
+    {% if level_counts %}
+      <div style="margin-top:12px">
+        {% for lvl in ['Advanced','Proficient','Developing','Foundational'] %}
+          {% if level_counts.get(lvl) %}
+            <div class="between" style="padding:9px 0;border-bottom:1px solid var(--line)">
+              <span class="badge level">{{ lvl }}</span><strong>{{ level_counts[lvl] }}</strong></div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% else %}<p class="muted small">No reports yet.</p>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Recent reports</h2>
+  {% if recent %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Candidate</th><th>Assessment</th><th>Score</th><th>Level</th><th>When</th><th></th></tr></thead>
+    <tbody>
+      {% for r in recent %}
+        <tr>
+          <td>{{ r.session.user.full_name }}</td>
+          <td class="muted small">{{ assessment_types[r.session.type_key].name if r.session.type_key in assessment_types else r.session.type_key }}</td>
+          <td><strong>{{ r.overall_score|int }}</strong>/100</td>
+          <td><span class="badge level">{{ r.level }}</span></td>
+          <td class="muted small">{{ r.created_at.strftime('%d %b %Y') }}</td>
+          <td><a class="small" href="{{ url_for('assess.report', sid=r.session_id) }}">Open</a></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="muted small">No reports yet.</p>{% endif %}
+</div>
+{% endblock %}

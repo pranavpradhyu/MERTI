@@ -1,12 +1,14 @@
 __pycache__/
 *.pyc
-instance/*.db
-static/uploads/*
-static/resumes/*
-static/recordings/*
-!static/uploads/.gitkeep
-!instance/.gitkeep
 .env
 .venv/
 venv/
 .DS_Store
+
+# local SQLite database
+database/local/*.db
+
+# user-generated files (keep the folders, not the contents)
+storage/*
+!storage/.gitkeep
+!database/local/.gitkeep
