@@ -1,0 +1,28 @@
+{% extends "layout/base.html" %}
+{% block title %}Verify your email{% endblock %}
+{% block body %}
+<div style="min-height:100vh;display:grid;place-items:center;padding:24px;
+  background:radial-gradient(1200px 600px at 50% -10%,#2b2b2b,#141414 55%,#000)">
+  <div class="card pad-lg" style="width:100%;max-width:420px">
+    <h1 style="font-size:1.4rem">Verify your email</h1>
+    <p class="muted small">We sent a 4-digit code to <strong>{{ email }}</strong>. Enter it below to finish creating your account. The code expires in 5 minutes.</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+    {% endwith %}
+    <form method="post" action="{{ url_for('auth.verify_signup') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="verify">
+      <label for="code">4-digit code</label>
+      <input id="code" name="code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}"
+             style="letter-spacing:10px;text-align:center;font-size:1.3rem;font-weight:700" required autofocus>
+      <button class="btn btn-primary btn-block" type="submit" style="margin-top:16px">Verify &amp; create account</button>
+    </form>
+    <form method="post" action="{{ url_for('auth.verify_signup') }}" style="margin-top:10px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="resend">
+      <button class="btn btn-ghost btn-block" type="submit">Resend code</button>
+    </form>
+    <div class="auth-foot" style="margin-top:14px;text-align:center"><a href="{{ url_for('auth.register') }}">← Start over</a></div>
+  </div>
+</div>
+{% endblock %}

@@ -15,13 +15,14 @@
   <h2 style="margin-top:18px">How this assessment works</h2>
   <ol class="rec" style="margin-top:8px">
     <li><strong>Adaptive written phase.</strong> You'll answer {{ written_q }} open questions in your own
-      words. There are no multiple-choice options — write a short, structured answer. <em>Each next
-      question is chosen from your previous answer:</em> strong, on-point answers are probed more deeply,
-      and thinner ones move you to a new area.</li>
+      words, spanning <strong>easy, medium and difficult</strong> levels. There are no multiple-choice
+      options — write a short, structured answer. <em>Each next question is chosen by the AI from your
+      previous answer:</em> strong, on-point answers are probed more deeply, and thinner ones move you to a
+      new area. You need to write an answer before you can move to the next question.</li>
     {% if interview_enabled %}
     <li><strong>AI interview.</strong> {{ interview_q }} questions with your camera and microphone on. The AI
       reads each question aloud, listens to your spoken answer, and evaluates it. You can type instead if
-      you prefer, and you can skip the interview if you hit trouble.</li>
+      you prefer.</li>
     {% endif %}
     <li><strong>Instant analysis report.</strong> You'll get strengths, development areas, a per-competency
       breakdown and tailored recommendations — reviewed and calibrated afterwards by an assessor and mentor.</li>
@@ -56,10 +57,15 @@
       <a href="{{ url_for('main.resume_skills') }}">upload and analyse your resume</a> first.
     </div>
   {% else %}
-    <form method="post" action="{{ url_for('assess.start', type_key=type_key) }}" style="margin-top:22px">
+    <form method="post" action="{{ url_for('assess.start', type_key=type_key) }}" style="margin-top:22px" id="startForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn btn-primary btn-block" type="submit">I'm ready — start the assessment →</button>
     </form>
+    <p class="muted small" style="text-align:center;margin-top:10px">
+      The assessment opens in fullscreen and covers your whole screen until you finish.</p>
+    {# Fullscreen is entered on the assessment page itself (a browser only grants
+       fullscreen on that page's own gesture — requesting it here would be dropped
+       by the page change, which caused the earlier flash). #}
   {% endif %}
 </div>
 {% endblock %}

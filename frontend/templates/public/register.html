@@ -2,7 +2,7 @@
 {% block title %}Register{% endblock %}
 {% block body %}
 <div style="min-height:100vh;display:grid;place-items:center;padding:30px 16px;
-  background:radial-gradient(1200px 600px at 50% -10%,#6d6be0,#4b47b8 45%,#2a2a63)">
+  background:radial-gradient(1200px 600px at 50% -10%,#2b2b2b,#141414 55%,#000)">
   <div class="card" style="width:100%;max-width:540px;padding:30px">
     <div style="text-align:center;margin-bottom:12px">
       <div class="brand" style="justify-content:center"><span class="logo">M</span>
@@ -22,12 +22,12 @@
           <input id="last_name" name="last_name" value="{{ form.last_name or '' }}" required></div>
       </div>
       <div class="row">
-        <div><label for="username">Username</label>
-          <input id="username" name="username" value="{{ form.username or '' }}" required>
-          <div class="help">Used to sign in. 3–32 chars.</div></div>
+        <div><label for="email">Email</label>
+          <input id="email" type="email" name="email" value="{{ form.email or '' }}" required>
+          <div class="help">Used to sign in. We'll email a code to verify it.</div></div>
         <div><label for="mobile">Mobile number</label>
           <input id="mobile" name="mobile" value="{{ form.mobile or '' }}" required>
-          <div class="help">Used for OTP reset.</div></div>
+          <div class="help">Used for account recovery.</div></div>
       </div>
 
       <label for="role">Role</label>
@@ -61,7 +61,7 @@
           responses and resume to generate development findings.</label>
       </div>
 
-      <button class="btn btn-primary btn-block" type="submit" style="margin-top:20px">Create account</button>
+      <button class="btn btn-primary btn-block" type="submit" style="margin-top:20px">Sign up</button>
     </form>
     <div class="auth-foot" style="text-align:center;margin-top:14px">
       Already have an account? <a href="{{ url_for('auth.login') }}">Sign in</a>

@@ -17,7 +17,7 @@
     <div class="card">
       <h2 style="margin-bottom:12px">{{ msg.subject }}</h2>
       <div class="flex" style="margin-bottom:16px">
-        <div class="avatar sm" style="background:var(--primary);color:#fff">{{ msg.sender.initials }}</div>
+        <div class="avatar sm" style="background:var(--primary);color:var(--card)">{{ msg.sender.initials }}</div>
         <div><strong>{{ msg.sender.full_name }}</strong>
           <span class="badge role-{{ msg.sender.role }}">{{ msg.sender.role_label }}</span><br>
           <span class="muted small">{{ msg.sender.email }} → {{ msg.recipient.email }} · {{ msg.created_at.strftime('%d %b %Y, %H:%M') }}</span></div>

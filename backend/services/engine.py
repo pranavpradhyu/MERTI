@@ -1,11 +1,25 @@
-"""Adaptive assessment engine.
+"""Adaptive assessment engine  —  the "assessment runner" (BACKEND).
 
-Phase 1 — adaptive WRITTEN answers: the candidate types an open answer; the
-engine scores it transparently, updates an ability estimate (Rasch-style), and
-chooses the NEXT question from the candidate's PREVIOUS answer — probing strong,
-on-topic answers more deeply and moving thinner answers on to a new area.
+Plain English: this file runs an assessment from start to finish — it picks the
+next question, hands each answer to the AI to mark, tracks how the candidate is
+doing, spreads questions across easy / medium / difficult levels, and builds the
+final analysis report.
 
-Phase 2 — AI interview (camera + mic), evaluated the same way.
+Technical detail:
+
+Phase 1 — adaptive WRITTEN answers: the candidate types an open answer; the AI
+scores it (score_written), the engine updates an ability estimate (Rasch-style
+theta), and the NEXT question is generated from the candidate's PREVIOUS answer
+at a planned difficulty level — probing strong, on-topic answers more deeply and
+moving thinner answers on to a new area.
+
+Phase 2 — AI interview (camera + mic): the same question-from-last-answer and
+AI-scoring loop, with spoken answers transcribed in the browser.
+
+Difficulty: every question carries a 1-5 difficulty that maps to Easy (1-2),
+Medium (3) or Difficult (4-5); the engine deliberately spreads these across each
+phase (see _planned_difficulty / _level_difficulty) so the candidate always sees
+a range of levels, nudged by how well they are doing.
 """
 import json
 import math
@@ -13,9 +27,7 @@ import random
 from datetime import datetime, timedelta
 
 from database.models import db, Question, AssessmentSession, SessionItem, Report
-from content.bank import (ASSESSMENT_TYPES, DEVELOPMENT_LIBRARY, competency_name,
-                          WRITTEN_FOLLOWUPS, WRITTEN_PROBE_MISSING, WRITTEN_DEEPEN)
-from ai.scoring import evaluate_written_answer
+from content.bank import ASSESSMENT_TYPES, DEVELOPMENT_LIBRARY, competency_name
 from ai import interviewer as interview_ai
 from backend.services.settings import cfg
 
@@ -35,6 +47,24 @@ def _prob_correct(theta, difficulty):
     return 1.0 / (1.0 + math.exp(-(theta - (difficulty - 3))))
 
 
+def _planned_difficulty(index, total):
+    """Easy → medium → difficult ladder across the phase, so the candidate
+    always sees a spread of levels. index is 0-based; total is how many
+    questions the phase asks. For 6 questions this is [1,2,3,3,4,5]."""
+    if total <= 1:
+        return 3
+    return int(_clamp(round(1 + index * 4 / (total - 1)), 1, 5))
+
+
+def _level_difficulty(session, index, total):
+    """The planned easy/medium/difficult level for this position, nudged by at
+    most one step from the adaptive ability estimate. This keeps a visible
+    spread of difficulty while still responding to how the candidate is doing."""
+    planned = _planned_difficulty(index, total)
+    nudge = 1 if session.ability > 0.8 else (-1 if session.ability < -0.8 else 0)
+    return int(_clamp(planned + nudge, 1, 5))
+
+
 # ---------------------------------------------------------------------------
 # Session lifecycle
 # ---------------------------------------------------------------------------
@@ -50,7 +80,9 @@ def start_session(user, type_key):
     )
     db.session.add(s)
     db.session.commit()
-    _attach_base_written(s, _pick_competency(s))
+    # Start on an EASY question (first position of the easy→difficult ladder).
+    first_target = _planned_difficulty(0, cfg("WRITTEN_QUESTIONS"))
+    _attach_base_written(s, _pick_competency(s), target=first_target)
     return s
 
 
@@ -68,10 +100,11 @@ def _pick_competency(session):
     return random.choice([c for c, n in counts.items() if n == fewest])
 
 
-def _select_question(session, competency):
+def _select_question(session, competency, target=None):
     """A written prompt for this competency closest to the target difficulty."""
     used = _used_question_ids(session) or {-1}
-    target = _theta_to_difficulty(session.ability)
+    if target is None:
+        target = _theta_to_difficulty(session.ability)
     pool = Question.query.filter(Question.competency == competency,
                                  ~Question.id.in_(used)).all()
     if not pool:
@@ -80,13 +113,15 @@ def _select_question(session, competency):
     return random.choice([q for q in pool if abs(q.difficulty - target) == best])
 
 
-def _attach_base_written(session, competency):
-    """Attach a fresh base prompt from the bank (not built on a prior answer)."""
-    q = _select_question(session, competency)
+def _attach_base_written(session, competency, target=None):
+    """Attach a fresh base prompt from the bank (not built on a prior answer).
+    `target` lets the caller aim for a particular easy/medium/difficult level —
+    the first question starts easy so the candidate eases in."""
+    q = _select_question(session, competency, target)
     if q is None:                      # bank exhausted for this competency
         comps = ASSESSMENT_TYPES[session.type_key]["competencies"]
         for c in comps:
-            q = _select_question(session, c)
+            q = _select_question(session, c, target)
             if q:
                 competency = c
                 break
@@ -103,21 +138,17 @@ def _attach_base_written(session, competency):
 
 
 def _attach_followup(session, prev):
-    """Build the NEXT question from the candidate's PREVIOUS answer."""
-    theme = prev.detected_theme
-    target = _theta_to_difficulty(session.ability)
-    # Prefer probing a key point they missed; otherwise deepen a theme they raised.
-    missing = []
-    if prev.question_id and prev.question:
-        from ai.scoring import _points_covered
-        _, missing = _points_covered((prev.answer_text or "").lower(),
-                                     prev.question.model_points)
-    if missing and random.random() < 0.5:
-        text = WRITTEN_PROBE_MISSING.format(theme=missing[0])
-    elif theme:
-        text = random.choice(WRITTEN_FOLLOWUPS).format(theme=theme)
-    else:
-        text = WRITTEN_DEEPEN.format(competency=competency_name(prev.competency))
+    """Build the NEXT written question as a follow-up to the candidate's
+    PREVIOUS answer — generated by the LLM at a planned easy/medium/difficult
+    level, with a templated fallback."""
+    total = cfg("WRITTEN_QUESTIONS")
+    index = len(session.written_items)          # 0-based position of the new question
+    target = _level_difficulty(session, index, total)
+    meta = ASSESSMENT_TYPES[session.type_key]
+    resume = session.user.resume_skills if meta.get("resume") else None
+    answered = [it for it in session.written_items if it.answer_text is not None]
+    text, _live = interview_ai.written_followup(
+        answered, prev.competency, meta["name"], resume, difficulty=target)
     item = SessionItem(
         session_id=session.id, kind="written", question_id=None,
         competency=prev.competency, order=len(session.items) + 1,
@@ -147,7 +178,9 @@ def answer_written(session, answer_text):
     if item is None:
         return
     points = item.question.model_points if item.question else []
-    result = evaluate_written_answer(item.prompt, answer_text, item.competency, points)
+    # The LLM analyses the answer in depth and scores it; falls back to the
+    # transparent rule-based evaluator when no API key is set or a call fails.
+    result = interview_ai.score_written(item.prompt, answer_text, item.competency, points)
 
     item.answer_text = (answer_text or "").strip() or "(no answer submitted)"
     item.ai_score = result["score"]
@@ -156,6 +189,7 @@ def answer_written(session, answer_text):
         "breakdown": result.get("breakdown", []),
         "covered": result.get("covered", []),
         "missing": result.get("missing", []),
+        "improve": result.get("improve", []),          # areas to improve for this answer
         "wc": result.get("wc", 0), "sentences": result.get("sentences", 0)})
     item.detected_theme = result["theme"]
 
@@ -179,23 +213,11 @@ def answer_written(session, answer_text):
 
 
 def _next_written(session, prev):
-    """Decide the next written question from the previous answer.
-
-    Substantive, on-topic answers are probed further (follow-up on the same
-    competency); thin answers move on to the least-covered competency.
-    """
-    comps = ASSESSMENT_TYPES[session.type_key]["competencies"]
-    counts = {c: 0 for c in comps}
-    for it in session.written_items:
-        if it.competency in counts:
-            counts[it.competency] += 1
-    cap = max(2, math.ceil(cfg("WRITTEN_QUESTIONS") / max(1, len(comps))) + 1)
-
-    substantive = (prev.ai_score or 0) >= 40 and (prev.detected_theme is not None)
-    if substantive and counts.get(prev.competency, 0) < cap:
-        if _attach_followup(session, prev):
-            return
-    # Otherwise introduce a new base prompt in the least-covered competency.
+    """Every next written question is a follow-up built on the candidate's
+    previous answer (LLM-generated, templated fallback)."""
+    if _attach_followup(session, prev):
+        return
+    # Safety net: if a follow-up could not be created, fall back to a base prompt.
     if _attach_base_written(session, _pick_competency(session)) is None:
         # Nothing left to ask — wrap up early.
         if cfg("INTERVIEW_ENABLED"):
@@ -225,10 +247,13 @@ def _begin_interview(session):
     comp = _interview_competency(session)
     meta = ASSESSMENT_TYPES[session.type_key]
     resume = session.user.resume_skills if meta.get("resume") else None
-    text, _live = interview_ai.first_question(comp, meta["name"], resume)
+    total = cfg("INTERVIEW_QUESTIONS")
+    target = _level_difficulty(session, 0, total)
+    text, _live = interview_ai.first_question(comp, meta["name"], resume, difficulty=target)
     db.session.add(SessionItem(
         session_id=session.id, kind="interview", competency=comp,
-        order=len(session.items) + 1, prompt=text, asked_at=datetime.utcnow()))
+        order=len(session.items) + 1, prompt=text,
+        difficulty=target, asked_at=datetime.utcnow()))
     db.session.commit()
 
 
@@ -238,30 +263,35 @@ def record_interview_answer(session, transcript, recording_filename):
     item = current_interview(session)
     if item is None:
         return False
-    score, feedback, _live = interview_ai.score_answer(
+    score, feedback, detail, _live = interview_ai.score_answer(
         item.prompt, transcript, item.competency)
     item.answer_text = transcript or "(no answer captured)"
     item.recording = recording_filename
     item.ai_score = score
     item.ai_feedback = feedback
+    item.ai_detail_json = json.dumps({
+        "improve": detail.get("improve", [])})          # areas to improve for this answer
     db.session.commit()
 
     answered = sum(1 for it in session.interview_items if it.answer_text is not None)
-    if answered >= cfg("INTERVIEW_QUESTIONS"):
+    total = cfg("INTERVIEW_QUESTIONS")
+    if answered >= total:
         _finalise(session)
         return True
 
-    # Build the NEXT question as a follow-up to everything answered so far.
+    # Build the NEXT question as a follow-up to everything answered so far,
+    # at the next planned easy/medium/difficult level.
     meta = ASSESSMENT_TYPES[session.type_key]
     resume = session.user.resume_skills if meta.get("resume") else None
     answered_items = [it for it in session.interview_items
                       if it.answer_text is not None]
+    target = _level_difficulty(session, len(session.interview_items), total)
     text, _live = interview_ai.next_question(
-        answered_items, item.competency, meta["name"], resume)
+        answered_items, item.competency, meta["name"], resume, difficulty=target)
     db.session.add(SessionItem(
         session_id=session.id, kind="interview", competency=item.competency,
         order=len(session.items) + 1, prompt=text, is_followup=True,
-        asked_at=datetime.utcnow()))
+        difficulty=target, asked_at=datetime.utcnow()))
     db.session.commit()
     return False
 
@@ -359,10 +389,19 @@ def _finalise(session):
     iv_overall = round(sum(interview.values()) / len(interview)) if interview else None
     session.score = overall
 
+    # Did the candidate give any real answer at all? (A blank/placeholder
+    # answer scores 0.) If not, EVERY competency is an area to improve.
+    any_real_answer = any((it.ai_score or 0) > 0 for it in session.items if it.answered)
+    all_comps = ASSESSMENT_TYPES[session.type_key]["competencies"]
+
     strengths = sorted([c for c, v in skill_scores.items() if v >= 70],
                        key=lambda c: -skill_scores[c])
-    weaknesses = sorted([c for c, v in skill_scores.items() if v < 50],
-                        key=lambda c: skill_scores[c])
+    if any_real_answer:
+        weaknesses = sorted([c for c, v in skill_scores.items() if v < 50],
+                            key=lambda c: skill_scores[c])
+    else:
+        # No real answer was given — surface all areas to improve.
+        weaknesses = list(all_comps)
 
     recommendations = []
     targets = weaknesses or [c for c, _ in sorted(skill_scores.items(),

@@ -123,16 +123,25 @@ def build_report_pdf(session, report, meta, comp_detail, written_evidence,
                 flow.append(Paragraph("&nbsp;&nbsp;Missed: " + _esc(", ".join(d["missing"])), st["muted"]))
             if it.ai_feedback:
                 flow.append(Paragraph(_esc(it.ai_feedback), st["muted"]))
+            if d.get("improve"):
+                flow.append(Paragraph("<b>Areas to improve:</b>", st["small"]))
+                for a in d["improve"]:
+                    flow.append(Paragraph(f"&nbsp;&nbsp;• {_esc(a)}", st["muted"]))
             flow.append(Spacer(1, 4))
 
     # Interview evidence
     if interview_items:
         flow.append(Paragraph("AI interview — evidence &amp; evaluation", st["h2"]))
         for i, it in enumerate(interview_items, 1):
+            dd = it.ai_detail or {}
             flow.append(Paragraph(f"<b>Q{i}.</b> {_esc(it.prompt)}", st["small"]))
             flow.append(Paragraph(f"<i>Answer:</i> {_esc(it.answer_text)}", st["body"]))
             flow.append(Paragraph(f"<b>AI evaluation: {int(it.ai_score)}/100</b> — "
                                   f"{_esc(it.ai_feedback)}", st["muted"]))
+            if dd.get("improve"):
+                flow.append(Paragraph("<b>Areas to improve:</b>", st["small"]))
+                for a in dd["improve"]:
+                    flow.append(Paragraph(f"&nbsp;&nbsp;• {_esc(a)}", st["muted"]))
             flow.append(Spacer(1, 4))
 
     # Recommendations
@@ -158,8 +167,9 @@ def build_report_pdf(session, report, meta, comp_detail, written_evidence,
     flow.append(Spacer(1, 10))
     flow.append(HRFlowable(width="100%", color=colors.HexColor("#e5e7eb")))
     flow.append(Paragraph(
-        "Scores come from MERTI's transparent rule-based written engine and its AI "
-        "interviewer; assessor calibration above reflects human professional judgement.",
+        "Questions, scores and areas to improve are produced by MERTI's AI assessor (with a "
+        "transparent rule-based fallback); assessor calibration above reflects human "
+        "professional judgement.",
         st["muted"]))
 
     doc.build(flow)

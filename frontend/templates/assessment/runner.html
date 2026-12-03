@@ -1,0 +1,239 @@
+{% extends "layout/base.html" %}
+{% block title %}Assessment{% endblock %}
+{% block container_class %}mid{% endblock %}
+{% block content %}
+<div class="card pad-lg" id="runnerCard">
+  <div class="progress-head">
+    <div>
+      <span class="badge role-candidate" id="phaseBadge">{{ meta.name }}</span>
+      <div class="muted small" id="qMeta" style="margin-top:6px">—</div>
+    </div>
+    <div style="text-align:right">
+      <div class="timer" id="qTimer">—</div>
+      <div class="muted small" style="margin-top:4px">Overall <span id="mainTimer">—</span></div>
+    </div>
+  </div>
+  <div class="meter lg" style="margin:6px 0 18px"><span id="progBar" style="width:0%"></span></div>
+  <div class="muted small" id="progText" style="margin-bottom:12px">—</div>
+
+  <!-- Interview media (hidden in the written phase) -->
+  <div id="mediaBlock" style="display:none">
+    <div class="grid cols-2" style="margin:0 0 14px">
+      <div class="cam-wrap"><video id="cam" autoplay playsinline muted></video>
+        <div class="cam-badge" id="recBadge" style="display:none"><span class="d"></span>REC</div></div>
+      <div>
+        <div class="ai-bubble"><strong>AI Interviewer</strong>
+          <p id="ivPrompt" style="margin:8px 0 0">—</p></div>
+        <button class="btn btn-ghost btn-sm" id="replayBtn" type="button" style="margin-top:10px">🔊 Replay question</button>
+      </div>
+    </div>
+    <div id="permNote" class="support-bar" style="display:none">
+      Camera/microphone access was blocked. You can still type your answer below.</div>
+  </div>
+
+  <!-- Written prompt (hidden in the interview phase) -->
+  <div id="writtenPrompt" style="display:none">
+    <div class="ai-bubble" id="followBubble" style="display:none;margin-bottom:14px">
+      <strong>Building on your last answer</strong><p id="wFollowText" style="margin:6px 0 0">—</p></div>
+    <h2 id="wBaseText" style="font-size:1.18rem;margin-bottom:16px">—</h2>
+  </div>
+
+  <form id="ansForm" onsubmit="return false">
+    <label for="answer" id="answerLabel">Your answer</label>
+    <textarea id="answer" name="answer" class="transcript" autofocus
+      placeholder="Write a clear, structured answer in your own words…"></textarea>
+    <div class="between" style="margin-top:6px">
+      <span class="muted small" id="wc">0 words</span>
+      <span class="muted small" id="hint">Your next question adapts to what you write.</span>
+    </div>
+    <button class="btn btn-primary btn-block" type="submit" id="nextBtn" disabled style="margin-top:14px">Save &amp; Next →</button>
+    <p class="muted small" id="typeHint" style="text-align:center;margin-top:8px;display:none">
+      Type your answer before continuing.</p>
+  </form>
+  <p class="muted small" style="text-align:center;margin-top:12px">
+    When a question's timer runs out, your answer so far is submitted automatically. Do not close this window until the assessment is complete.</p>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var S = {{ state|tojson }};
+  var sid = {{ session.id|tojson }};
+  var csrf = document.querySelector('meta[name=csrf-token]').content;
+  var answerUrl = "{{ url_for('assess.answer', sid=session.id) }}";
+  var ivUrl = "{{ url_for('assess.interview_answer', sid=session.id) }}";
+
+  var el = function(id){ return document.getElementById(id); };
+  var form=el('ansForm'), ta=el('answer'), nextBtn=el('nextBtn'), wc=el('wc'),
+      typeHint=el('typeHint');
+  var qTimerEl=el('qTimer'), mainTimerEl=el('mainTimer');
+  var mediaBlock=el('mediaBlock'), writtenPrompt=el('writtenPrompt'),
+      followBubble=el('followBubble'), permNote=el('permNote');
+
+  var busy=false, qInt=null, mainInt=null, mainRemaining=null;
+  var stream=null, recorder=null, chunks=[], recognition=null, finalText='';
+
+  function fmt(s){ s=Math.max(0,Math.floor(s)); var m=Math.floor(s/60),x=s%60;
+    return (m<10?'0':'')+m+':'+(x<10?'0':'')+x; }
+
+  // ----- fullscreen -----
+  // The assessment already fills the whole window via the .assessment-mode
+  // overlay. We also request real OS fullscreen automatically (and re-request
+  // on any interaction, since browsers only grant it from a user gesture) —
+  // with no intermediate prompt.
+  function enterFS(){ try{ var d=document.documentElement;
+    if(!document.fullscreenElement && d.requestFullscreen) d.requestFullscreen().catch(function(){});
+  }catch(e){} }
+  // Warn before any attempt to leave the page mid-assessment.
+  window.addEventListener('beforeunload', function(e){
+    if(S && !S.done){ e.preventDefault(); e.returnValue=''; return ''; } });
+
+  // ----- timers -----
+  function stopQTimer(){ if(qInt){ clearInterval(qInt); qInt=null; } }
+  function startQTimer(seconds){
+    stopQTimer(); var q=seconds||120; qTimerEl.textContent=fmt(q);
+    qTimerEl.className='timer';
+    qInt=setInterval(function(){ q--; qTimerEl.textContent=fmt(q);
+      qTimerEl.classList.toggle('warn', q<=30 && q>15);
+      qTimerEl.classList.toggle('danger', q<=15);
+      if(q<=0){ stopQTimer(); submit(true); }
+    },1000);
+  }
+  function startMainTimer(seconds){
+    if(seconds==null) return;
+    mainRemaining=seconds;
+    if(mainInt) return;  // one continuous overall timer
+    mainTimerEl.textContent=fmt(mainRemaining);
+    mainInt=setInterval(function(){ mainRemaining--; mainTimerEl.textContent=fmt(mainRemaining);
+      if(mainRemaining<=0){ clearInterval(mainInt); mainInt=null; submit(true); }
+    },1000);
+  }
+
+  // ----- media (interview) -----
+  function ensureMedia(){
+    if(stream || !navigator.mediaDevices) return Promise.resolve();
+    return navigator.mediaDevices.getUserMedia({video:true,audio:true}).then(function(st){
+      stream=st; var v=el('cam'); if(v) v.srcObject=st;
+    }).catch(function(){ permNote.style.display='block'; });
+  }
+  function startRecording(){
+    chunks=[];
+    if(!stream){ recorder=null; return; }
+    try{ recorder=new MediaRecorder(stream);
+      recorder.ondataavailable=function(e){ if(e.data && e.data.size) chunks.push(e.data); };
+      recorder.start(); var b=el('recBadge'); if(b) b.style.display='flex';
+    }catch(e){ recorder=null; }
+  }
+  function stopRecording(){
+    return new Promise(function(res){
+      if(!recorder || recorder.state==='inactive'){ res(null); return; }
+      recorder.onstop=function(){ var blob=new Blob(chunks,{type:'video/webm'});
+        var b=el('recBadge'); if(b) b.style.display='none';
+        res(blob.size>0 && blob.size<24*1024*1024 ? blob : null); };
+      try{ recorder.stop(); }catch(e){ res(null); }
+    });
+  }
+  function startSpeech(){
+    var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR) return;
+    try{ if(recognition) recognition.stop(); }catch(e){}
+    finalText='';
+    recognition=new SR(); recognition.continuous=true; recognition.interimResults=true; recognition.lang='en-US';
+    recognition.onresult=function(e){ var interim='';
+      for(var i=e.resultIndex;i<e.results.length;i++){ var t=e.results[i][0].transcript;
+        if(e.results[i].isFinal) finalText+=t+' '; else interim+=t; }
+      ta.value=(finalText+interim).trim(); updateWC(); };
+    try{ recognition.start(); }catch(e){}
+  }
+  function stopSpeech(){ try{ if(recognition){ recognition.stop(); recognition=null; } }catch(e){} }
+  function speak(text){ if('speechSynthesis' in window){ try{
+    var u=new SpeechSynthesisUtterance(text); u.rate=1; window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u); }catch(e){} } }
+
+  // Word count + gate the Next button: you can't move on without typing.
+  function updateWC(){ var n=(ta.value.trim().match(/\S+/g)||[]).length;
+    wc.textContent=n+' word'+(n===1?'':'s');
+    var empty=(ta.value.trim()==='');
+    if(!busy) nextBtn.disabled=empty;
+    if(!empty) typeHint.style.display='none'; }
+  ta.addEventListener('input', updateWC);
+
+  // ----- render a state -----
+  function render(state){
+    S=state;
+    if(S.done){ stopQTimer(); if(mainInt) clearInterval(mainInt);
+      stopSpeech(); if(stream){ try{ stream.getTracks().forEach(function(t){t.stop();}); }catch(e){} }
+      window.location = S.report_url; return; }
+
+    var it=S.item, isIv=(S.phase==='interview');
+    el('phaseBadge').textContent = isIv ? 'AI Interview' : '{{ meta.name }}';
+    el('phaseBadge').className = 'badge ' + (isIv ? 'role-mentor' : 'role-candidate');
+    var lvl=it.level||'';
+    el('qMeta').innerHTML = it.competency
+      + ' · <span class="diff-tag diff-'+lvl.toLowerCase()+'">'+lvl+'</span> (level '+it.difficulty+'/5)'
+      + (it.is_followup ? ' · follow-up to your last answer' : (isIv?'':' · adaptive question'));
+    el('progText').textContent = 'Question '+S.index+' of '+S.total+(isIv?' (AI interview)':' (written phase)');
+    el('progBar').style.width = Math.max(0,(S.index-1)/S.total*100)+'%';
+
+    ta.value=''; busy=false; typeHint.style.display='none';
+    nextBtn.textContent='Save & Next →'; updateWC();   // disables Next until typed
+
+    if(isIv){
+      writtenPrompt.style.display='none'; mediaBlock.style.display='block';
+      el('ivPrompt').textContent=it.prompt;
+      el('answerLabel').innerHTML='Your answer <span class="muted small">(spoken answer is transcribed live — you can edit it)</span>';
+      el('hint').textContent='Answer by speaking or typing.';
+      ta.placeholder='Start speaking, or type your answer here…';
+      ensureMedia().then(function(){ startRecording(); startSpeech(); speak(it.prompt); });
+    } else {
+      mediaBlock.style.display='none'; writtenPrompt.style.display='block';
+      if(it.is_followup){ followBubble.style.display='block'; el('wFollowText').textContent=it.prompt;
+        el('wBaseText').style.display='none'; }
+      else { followBubble.style.display='none'; el('wBaseText').style.display='block';
+        el('wBaseText').textContent=it.prompt; }
+      el('answerLabel').innerHTML='Your answer <span class="muted small">— a short, structured response in your own words</span>';
+      el('hint').textContent='Your next question adapts to what you write.';
+      ta.placeholder='Set out how you’d approach it, what you’d actually do, and the outcome you’d expect…';
+      try{ ta.focus(); }catch(e){}
+    }
+    startQTimer(S.per_q); startMainTimer(S.remaining);
+  }
+
+  // ----- submit -----
+  function submit(auto){
+    if(busy || S.done) return;
+    // Manual submit requires a typed/spoken answer; a timer expiry (auto) may
+    // still submit an empty answer, which is scored as no answer.
+    if(!auto && ta.value.trim()===''){ typeHint.style.display='block';
+      try{ ta.focus(); }catch(e){} return; }
+    busy=true; nextBtn.disabled=true;
+    nextBtn.textContent='Saving…'; stopQTimer();
+    var isIv=(S.phase==='interview');
+    var fd=new FormData(); fd.append('csrf_token', csrf);
+    var done=function(resp){ resp.json().then(render).catch(function(){ window.location.reload(); }); };
+    var fail=function(){ busy=false; updateWC(); nextBtn.textContent='Save & Next →';
+      startQTimer(15); };
+    if(isIv){
+      stopSpeech();
+      fd.append('transcript', ta.value||'');
+      stopRecording().then(function(blob){
+        if(blob) fd.append('recording', blob, 'answer.webm');
+        fetch(ivUrl,{method:'POST',headers:{'X-CSRF-Token':csrf},body:fd})
+          .then(done).catch(fail);
+      });
+    } else {
+      fd.append('answer', ta.value||'');
+      fetch(answerUrl,{method:'POST',headers:{'X-CSRF-Token':csrf},body:fd})
+        .then(done).catch(fail);
+    }
+  }
+
+  form.addEventListener('submit', function(e){ e.preventDefault(); submit(false); });
+  document.addEventListener('click', function(){ enterFS(); });
+  var rb=el('replayBtn'); if(rb) rb.addEventListener('click', function(){ if(S.item) speak(S.item.prompt); });
+
+  enterFS();
+  render(S);
+})();
+</script>
+{% endblock %}

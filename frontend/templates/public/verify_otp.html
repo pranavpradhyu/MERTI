@@ -2,10 +2,10 @@
 {% block title %}Verify OTP{% endblock %}
 {% block body %}
 <div style="min-height:100vh;display:grid;place-items:center;padding:24px;
-  background:radial-gradient(1200px 600px at 50% -10%,#6d6be0,#4b47b8 45%,#2a2a63)">
+  background:radial-gradient(1200px 600px at 50% -10%,#2b2b2b,#141414 55%,#000)">
   <div class="card pad-lg" style="width:100%;max-width:420px">
-    <h1 style="font-size:1.4rem">Enter your OTP</h1>
-    <p class="muted small">Sent to mobile ending {{ mobile[-4:] if mobile else '' }}. Optionally set a new password.</p>
+    <h1 style="font-size:1.4rem">Enter your code</h1>
+    <p class="muted small">{% if email %}Sent to {{ email }}. {% endif %}Optionally set a new password.</p>
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
     {% endwith %}

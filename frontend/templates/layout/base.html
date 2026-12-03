@@ -6,7 +6,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}MERTI{% endblock %} · MERTI</title>
   {% set public_auth = request.endpoint in ['auth.login', 'auth.index'] %}
-  {% set assessment_mode = request.endpoint in ['assess.take', 'assess.interview'] %}
+  {% set assessment_mode = request.endpoint == 'assess.take' %}
   <script>
     // Apply the saved theme before paint to avoid a flash.
     {% if not public_auth %}
@@ -30,24 +30,24 @@
 </button>
 {% endif %}
 {% if assessment_mode and current_user %}
-  <div class="assess-bar">
-    <span class="brand-mini"><span class="logo">M</span> MERTI</span>
-    <div class="assess-bar-actions">
-      <button class="fs-btn" id="fsBtn" type="button" title="Toggle fullscreen">⛶ Fullscreen</button>
-      <a class="exit-btn" href="{{ url_for('main.dashboard') }}">Save &amp; exit</a>
-    </div>
-  </div>
   <script>
+    // Locked, distraction-free assessment. The page already fills the whole
+    // browser window (the .assessment-mode overlay). We also request real OS
+    // fullscreen automatically: once on load (works when the click that opened
+    // this page still counts as a fresh user gesture), and otherwise on the
+    // very first interaction — which happens immediately, since the candidate
+    // must type to answer. A browser only grants fullscreen from a user
+    // gesture, so this is the reliable way to cover the entire screen.
     (function(){
-      var b=document.getElementById('fsBtn'); if(!b) return;
-      b.addEventListener('click',function(){
-        try{
-          if(!document.fullscreenElement){ (document.documentElement.requestFullscreen||function(){})(); b.textContent='⛶ Exit fullscreen'; }
-          else{ (document.exitFullscreen||function(){})(); b.textContent='⛶ Fullscreen'; }
-        }catch(e){}
+      function enterFS(){
+        try{ var el=document.documentElement;
+          if(!document.fullscreenElement && el.requestFullscreen){ el.requestFullscreen().catch(function(){}); } }catch(e){}
+      }
+      enterFS();                                   // best effort on load
+      window.addEventListener('DOMContentLoaded', enterFS);
+      ['pointerdown','keydown','touchstart','mousedown'].forEach(function(evt){
+        window.addEventListener(evt, enterFS, {capture:true});   // first interaction
       });
-      document.addEventListener('fullscreenchange',function(){
-        b.textContent = document.fullscreenElement ? '⛶ Exit fullscreen' : '⛶ Fullscreen'; });
     })();
   </script>
 {% endif %}

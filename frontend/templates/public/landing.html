@@ -3,7 +3,7 @@
 {% block body %}
 <style>
 .land-stage{min-height:100vh;display:grid;place-items:center;padding:24px;
-  background:radial-gradient(1200px 600px at 50% -10%,#6d6be0 0%,#4b47b8 45%,#2a2a63 100%)}
+  background:radial-gradient(1200px 600px at 50% -10%,#2b2b2b 0%,#141414 55%,#000 100%)}
 .land-inner{width:100%;max-width:540px;text-align:center}
 .scene{position:relative;height:300px;margin:0 auto 6px;width:360px}
 .letters{position:absolute;left:0;bottom:30px;width:360px;height:210px;display:flex;align-items:flex-end;justify-content:center;gap:4px}
@@ -19,7 +19,7 @@
 .walker svg{width:28px;height:42px;display:block}
 .bob{animation:bob .45s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(-3px)}}
-.tagline{color:#dcdcff;font-size:.95rem;margin-top:4px;letter-spacing:.3px}
+.tagline{color:#cfcfcf;font-size:.95rem;margin-top:4px;letter-spacing:.3px}
 .land-cta{opacity:0;transform:translateY(14px);pointer-events:none;transition:.6s;margin-top:22px}
 body.revealed .land-cta{opacity:1;transform:none;pointer-events:auto}
 body.revealed .scene{height:150px}
@@ -28,14 +28,37 @@ body.revealed .letters .l-m{font-size:30px}body.revealed .letters .l-e{font-size
 body.revealed .letters .l-t{font-size:62px}body.revealed .letters .l-i{font-size:72px}
 body.revealed .walker{display:none}
 .land-cta h1{color:#fff;font-size:1.7rem;margin:0 0 8px}
-.land-cta p{color:#dcdcff;font-size:1rem;max-width:440px;margin:0 auto 22px;line-height:1.5}
-.start-btn{display:inline-block;background:#fff;color:#2a2a63;font-weight:700;font-size:1.05rem;
-  padding:15px 40px;border-radius:999px;text-decoration:none;box-shadow:0 16px 40px rgba(10,12,40,.4);
+.land-cta p{color:#cfcfcf;font-size:1rem;max-width:440px;margin:0 auto 22px;line-height:1.5}
+.start-btn{display:inline-block;background:#fff;color:#000;font-weight:700;font-size:1.05rem;
+  padding:15px 40px;border-radius:999px;text-decoration:none;box-shadow:0 16px 40px rgba(0,0,0,.45);
   transition:transform .15s ease, box-shadow .15s ease}
-.start-btn:hover{transform:translateY(-2px);box-shadow:0 20px 50px rgba(10,12,40,.5)}
-.land-foot{margin-top:18px;color:#c4c4ff;font-size:.85rem}
+.start-btn:hover{transform:translateY(-2px);box-shadow:0 20px 50px rgba(0,0,0,.55)}
+.land-foot{margin-top:18px;color:#bdbdbd;font-size:.85rem}
 .land-foot a{color:#fff;text-decoration:underline}
-.skip{position:fixed;top:16px;right:18px;color:#dcdcff;font-size:.82rem;cursor:pointer;background:none;border:0}
+.skip{position:fixed;top:16px;right:18px;color:#cfcfcf;font-size:.82rem;cursor:pointer;background:none;border:0}
+/* Scroll cue + info section */
+.scroll-cue{margin-top:20px;color:#9a9a9a;font-size:.8rem;letter-spacing:.5px}
+.land-info{background:#fff;color:#1a1a1a}
+.land-info .wrap{max-width:960px;margin:0 auto;padding:64px 24px}
+.land-info h2{font-size:1.5rem;color:#0a0a0a;margin:0 0 6px}
+.land-info .lead{color:#555;max-width:680px;margin:0 0 30px;line-height:1.6}
+.info-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-bottom:40px}
+@media(max-width:720px){.info-grid{grid-template-columns:1fr}}
+.info-card{border:1px solid #e4e4e4;border-radius:14px;padding:20px}
+.info-card h3{font-size:1.05rem;margin:0 0 6px;color:#0a0a0a}
+.info-card p,.info-card li{color:#444;font-size:.92rem;line-height:1.55}
+.info-card ul{margin:6px 0 0;padding-left:18px}
+.steps{counter-reset:step;display:grid;gap:14px;margin-bottom:40px}
+.step{display:flex;gap:14px;align-items:flex-start}
+.step .no{flex:none;width:30px;height:30px;border-radius:50%;background:#111;color:#fff;
+  display:grid;place-items:center;font-weight:700;font-size:.9rem}
+.step h4{margin:0 0 2px;font-size:1rem;color:#0a0a0a}
+.step p{margin:0;color:#555;font-size:.9rem}
+.land-info .cta-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;
+  border-top:1px solid #e4e4e4;padding-top:28px}
+.btn-dark-land{background:#111;color:#fff;border-radius:999px;padding:13px 30px;font-weight:700;text-decoration:none}
+.btn-line-land{border:1px solid #111;color:#111;border-radius:999px;padding:13px 30px;font-weight:700;text-decoration:none}
+.land-note{color:#888;font-size:.8rem;margin-top:18px}
 </style>
 
 <div class="land-stage">
@@ -62,12 +85,70 @@ body.revealed .walker{display:none}
       <h1>Ready when you are</h1>
       <p>An adaptive assessment of your consulting competencies — written answers that
          adapt to what you write, followed by a live AI interview. About an hour.</p>
-      <a class="start-btn" href="{{ url_for('auth.login') }}">Start Assessment →</a>
-      <div class="land-foot">You'll sign in on the next step. New here?
-        <a href="{{ url_for('auth.register') }}">Create an account</a>.</div>
+      <a class="start-btn" href="{{ url_for('auth.register') }}">Start Assessment →</a>
+      <div class="scroll-cue">↓ Scroll for the full overview</div>
     </div>
   </div>
 </div>
+
+<!-- Full information about the platform -->
+<section class="land-info">
+  <div class="wrap">
+    <h2>About MERTI</h2>
+    <p class="lead">MERTI (Management Consulting Assessment &amp; Development Platform) measures and
+      develops the competencies that matter in consulting. You answer adaptive written questions that
+      build on what you just wrote, then sit a live AI interview that asks genuine follow-ups. You get
+      an evidence-backed analysis report — reviewed and calibrated by a human assessor.</p>
+
+    <div class="info-grid">
+      <div class="info-card">
+        <h3>What it measures</h3>
+        <p>Six consulting competencies:</p>
+        <ul>
+          <li>Problem Solving &amp; Structuring</li>
+          <li>Business &amp; Commercial Acumen</li>
+          <li>Quantitative &amp; Data Analysis</li>
+          <li>Communication &amp; Influence</li>
+          <li>Professional Values &amp; Judgement</li>
+          <li>Leadership &amp; Teaming</li>
+        </ul>
+      </div>
+      <div class="info-card">
+        <h3>How you're scored</h3>
+        <p>Written answers are analysed in depth for structure, specificity, depth and relevance, with
+          every score backed by evidence. The AI interview is scored by a language model with a fixed
+          rubric. Your final score blends both, and an assessor can calibrate it.</p>
+      </div>
+      <div class="info-card">
+        <h3>Adaptive &amp; conversational</h3>
+        <p>There are no multiple-choice options. Each next written question and each interview follow-up
+          is generated from your previous answer, so the assessment probes exactly where you lead it.</p>
+      </div>
+      <div class="info-card">
+        <h3>Private &amp; human-reviewed</h3>
+        <p>Your data is stored securely, files are access-controlled, and your result is reviewed by a
+          qualified assessor and can be turned into tracked development tasks by a mentor.</p>
+      </div>
+    </div>
+
+    <h2>How it works</h2>
+    <div class="steps">
+      <div class="step"><div class="no">1</div><div><h4>Create your account</h4>
+        <p>Register with your email, verify it with a 4-digit code, and optionally add your resume.</p></div></div>
+      <div class="step"><div class="no">2</div><div><h4>Adaptive written phase</h4>
+        <p>Answer open questions in your own words. Each next question follows up on what you wrote.</p></div></div>
+      <div class="step"><div class="no">3</div><div><h4>AI interview</h4>
+        <p>A live interviewer asks follow-up questions. Answer by speaking or typing.</p></div></div>
+      <div class="step"><div class="no">4</div><div><h4>Analysis report</h4>
+        <p>Get strengths, development areas, a per-competency breakdown and a downloadable PDF.</p></div></div>
+    </div>
+
+    <div class="cta-row">
+      <a class="btn-dark-land" href="{{ url_for('auth.register') }}">Start Assessment →</a>
+      <div class="land-note">About one hour · six competencies · instant, evidence-backed report</div>
+    </div>
+  </div>
+</section>
 
 <script>
   (function(){

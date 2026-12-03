@@ -40,7 +40,7 @@ merti/
 │   ├── llm.py                       LLM client: Groq (free tier) or Anthropic, standard library only
 │   ├── interviewer.py               AI interviewer: first question, follow-up built on the previous
 │   │                                answer, answer scoring — uses the LLM, with a built-in fallback
-│   ├── scoring.py                   transparent rule-based scoring for written + interview answers
+│   ├── scoring.py                   fallback rule-based scoring for written + interview answers (used when no API key)
 │   └── email_assist.py              template-based email drafting / polishing (no model)
 │
 ├── content/                       ── CONTENT ── static data, no logic
@@ -52,7 +52,7 @@ merti/
 │   │   ├── layout/                    base.html (shell, menu, assessment bar), error.html
 │   │   ├── public/                    landing, login, register, forgot, verify_otp
 │   │   ├── dashboard/                 dashboard_candidate (with left sidebar), dashboard_staff
-│   │   ├── assessment/                instructions, written, interview, report, analysis list
+│   │   ├── assessment/                instructions, runner (single fullscreen page: written + interview), report, analysis list
 │   │   ├── profile/                   profile, edit_profile, resume_skills
 │   │   ├── messaging/                 messages, message, compose, mail sidebar
 │   │   └── admin/                     content CRUD, edit question, reporting, users, config
@@ -88,9 +88,10 @@ merti/
 
 | Part | How it works | File |
 |---|---|---|
-| AI interview (questions, follow-ups, scoring) | live LLM (Groq, Llama 3.3 70B) | `ai/interviewer.py` via `ai/llm.py` |
-| Interview fallback (no API key / error) | templated follow-ups + heuristic | `ai/interviewer.py`, `ai/scoring.py` |
-| Written-answer scoring + adaptivity | rule-based, Rasch-style ability estimate (no model) | `ai/scoring.py`, `backend/services/engine.py` |
+| AI interview (questions, follow-ups, scoring, model answers, areas to improve) | live LLM (Groq, Llama 3.3 70B) | `ai/interviewer.py` via `ai/llm.py` |
+| Written phase (follow-up questions, in-depth scoring, model answers, areas to improve) | live LLM (Groq, Llama 3.3 70B) | `ai/interviewer.py` via `ai/llm.py` |
+| Difficulty spread (easy / medium / difficult) + adaptivity | Rasch-style ability estimate, planned difficulty ladder | `backend/services/engine.py` |
+| Fallback when no API key / a call fails | templated follow-ups + transparent rule-based scoring, with content-grounded model answers | `ai/interviewer.py`, `ai/scoring.py` |
 | Resume skill extraction | keyword matching (no model) | `backend/services/resume.py` |
 | Email draft / polish | templates (no model) | `ai/email_assist.py` |
 

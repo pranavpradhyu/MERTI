@@ -24,7 +24,6 @@ def dashboard():
     if user.role == "candidate":
         reports = (Report.query.filter_by(user_id=user.id)
                    .order_by(Report.created_at.desc()).all())
-        suggestions = suggest_assessments(user)
         in_progress = (AssessmentSession.query
                        .filter_by(user_id=user.id, status="in_progress")
                        .order_by(AssessmentSession.started_at.desc()).first())
@@ -32,7 +31,7 @@ def dashboard():
                  .order_by(LearningTask.status, LearningTask.created_at.desc()).all())
         return render_template("dashboard/dashboard_candidate.html",
                                assessment_types=ASSESSMENT_TYPES, reports=reports,
-                               suggestions=suggestions, in_progress=in_progress,
+                               in_progress=in_progress,
                                latest=reports[0] if reports else None, user=user,
                                tasks=tasks, written_q=cfg("WRITTEN_QUESTIONS"))
 

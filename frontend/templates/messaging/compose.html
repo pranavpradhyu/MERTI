@@ -16,7 +16,7 @@
           <input type="hidden" name="recipient_id" value="{{ recipient.id }}">
           <label>To</label>
           <div class="flex" style="padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--soft)">
-            <span class="a" style="width:28px;height:28px;border-radius:8px;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:.72rem;font-weight:700">{{ recipient.initials }}</span>
+            <span class="a" style="width:28px;height:28px;border-radius:8px;background:var(--primary);color:var(--card);display:grid;place-items:center;font-size:.72rem;font-weight:700">{{ recipient.initials }}</span>
             <span><strong>{{ recipient.full_name }}</strong>
               <span class="badge role-{{ recipient.role }}">{{ recipient.role_label }}</span><br>
               <span class="muted small">{{ recipient.email }}</span></span>

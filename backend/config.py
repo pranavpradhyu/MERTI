@@ -106,9 +106,20 @@ class Config:
 
     # --- OTP ---
     OTP_TTL = 300                    # 5 minutes
-    OTP_DEMO_MODE = os.environ.get("OTP_DEMO_MODE", "1") == "1"  # show OTP on screen
+    # Show the OTP on screen when no SMTP server is configured (demo / local).
+    OTP_DEMO_MODE = os.environ.get("OTP_DEMO_MODE", "1") == "1"
+
+    # --- Email (SMTP) — used to send signup / reset OTPs by email ---
+    # When these are set the OTP is emailed; otherwise it is shown on screen
+    # (demo mode). Works with Gmail app passwords, SendGrid, Mailgun, etc.
+    SMTP_HOST = os.environ.get("SMTP_HOST")
+    SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+    SMTP_USER = os.environ.get("SMTP_USER")
+    SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD")
+    SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "1") == "1"
 
     # --- Support / escalation contacts ---
     SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "support@merti.io")
     ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@merti.io")
+    MAIL_FROM = os.environ.get("MAIL_FROM", SUPPORT_EMAIL)
     EMAIL_DOMAIN = "merti.io"

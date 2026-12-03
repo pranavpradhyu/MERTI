@@ -1,6 +1,7 @@
-"""Assessment flow: instructions → adaptive written phase → AI interview → report."""
+"""Assessment flow: instructions → single-page runner (adaptive written phase →
+AI interview, all in one page so it stays fullscreen) → report."""
 from flask import (Blueprint, render_template, request, redirect, url_for,
-                   flash, abort, Response)
+                   flash, abort, Response, jsonify)
 
 from database.models import AssessmentSession, Review, LearningTask
 from content.bank import ASSESSMENT_TYPES, COMPETENCIES, competency_name
@@ -53,93 +54,87 @@ def start(type_key):
 
 
 # ---------------------------------------------------------------------------
-# 2. Adaptive written phase
+# 2. Single-page assessment runner (written + interview, no page navigation
+#    between questions so the test stays fullscreen until it is over)
 # ---------------------------------------------------------------------------
+def _item_payload(it):
+    from ai.interviewer import difficulty_label
+    return {"prompt": it.prompt, "competency": competency_name(it.competency),
+            "difficulty": it.difficulty, "level": difficulty_label(it.difficulty),
+            "is_followup": bool(it.is_followup)}
+
+
+def _runner_state(s):
+    """Current question (or done) as JSON for the single-page runner."""
+    check_deadline(s)
+    if s.status == "completed":
+        return {"done": True, "report_url": url_for("assess.report", sid=s.id)}
+    if s.status != "in_progress":
+        return {"done": True, "report_url": url_for("main.dashboard")}
+
+    if s.phase == "written":
+        it = current_written(s)
+        if it is None:
+            return {"done": True, "report_url": url_for("assess.report", sid=s.id)}
+        answered = sum(1 for x in s.written_items if x.answer_text is not None)
+        return {"done": False, "phase": "written", "item": _item_payload(it),
+                "index": answered + 1, "total": cfg("WRITTEN_QUESTIONS"),
+                "per_q": cfg("WRITTEN_QUESTION_TIME"), "remaining": remaining_seconds(s)}
+
+    it = current_interview(s)
+    if it is None:
+        return {"done": True, "report_url": url_for("assess.report", sid=s.id)}
+    idx = sum(1 for x in s.interview_items if x.answer_text is not None)
+    return {"done": False, "phase": "interview", "item": _item_payload(it),
+            "index": idx + 1, "total": cfg("INTERVIEW_QUESTIONS"),
+            "per_q": cfg("INTERVIEW_QUESTION_TIME"), "remaining": remaining_seconds(s)}
+
+
 @assess_bp.route("/assessment/<int:sid>")
 @roles_required("candidate")
 def take(sid):
     s = _owned_or_404(sid)
-    if check_deadline(s):
-        flash("Time is up — your assessment has been submitted and scored.", "warning")
+    check_deadline(s)
     if s.status == "completed":
         return redirect(url_for("assess.report", sid=s.id))
     if s.status == "abandoned":
         flash("This assessment session was closed.", "warning")
         return redirect(url_for("main.dashboard"))
+    return render_template("assessment/runner.html", session=s,
+                           meta=ASSESSMENT_TYPES[s.type_key], state=_runner_state(s))
 
-    if s.phase == "interview":
-        return redirect(url_for("assess.interview", sid=s.id))
 
-    item = current_written(s)
-    if item is None:
-        return redirect(url_for("assess.interview", sid=s.id))
-    answered = sum(1 for it in s.written_items if it.answer_text is not None)
-    return render_template("assessment/assessment_written.html", session=s, item=item,
-                           answered=answered, total=cfg("WRITTEN_QUESTIONS"),
-                           meta=ASSESSMENT_TYPES[s.type_key],
-                           competency_name=competency_name,
-                           per_q=cfg("WRITTEN_QUESTION_TIME"),
-                           remaining=remaining_seconds(s))
+# Legacy direct links -> the single-page runner.
+@assess_bp.route("/assessment/<int:sid>/interview")
+@roles_required("candidate")
+def interview(sid):
+    return redirect(url_for("assess.take", sid=sid))
 
 
 @assess_bp.route("/assessment/<int:sid>/answer", methods=["POST"])
 @roles_required("candidate")
 def answer(sid):
+    """Written answer (AJAX). Returns the next state as JSON."""
     s = _owned_or_404(sid)
-    if check_deadline(s):
-        return redirect(url_for("assess.report", sid=s.id))
-    if s.status != "in_progress" or s.phase != "written":
-        return redirect(url_for("assess.take", sid=s.id))
-    text = (request.form.get("answer") or "").strip()
-    answer_written(s, text)
-    return redirect(url_for("assess.take", sid=s.id))
-
-
-# ---------------------------------------------------------------------------
-# 3. AI interview phase
-# ---------------------------------------------------------------------------
-@assess_bp.route("/assessment/<int:sid>/interview")
-@roles_required("candidate")
-def interview(sid):
-    s = _owned_or_404(sid)
-    if check_deadline(s):
-        return redirect(url_for("assess.report", sid=s.id))
-    if s.status == "completed":
-        return redirect(url_for("assess.report", sid=s.id))
-    if s.phase != "interview":
-        return redirect(url_for("assess.take", sid=s.id))
-    item = current_interview(s)
-    if item is None:
-        return redirect(url_for("assess.report", sid=s.id))
-    idx = sum(1 for it in s.interview_items if it.answer_text is not None)
-    return render_template("assessment/assessment_interview.html", session=s, item=item,
-                           index=idx + 1, total=cfg("INTERVIEW_QUESTIONS"),
-                           meta=ASSESSMENT_TYPES[s.type_key],
-                           per_q=cfg("INTERVIEW_QUESTION_TIME"),
-                           remaining=remaining_seconds(s),
-                           support_email=cfg("SUPPORT_EMAIL"),
-                           admin_email=cfg("ADMIN_EMAIL"))
+    if s.status == "in_progress" and s.phase == "written" and not check_deadline(s):
+        answer_written(s, (request.form.get("answer") or "").strip())
+    return jsonify(_runner_state(s))
 
 
 @assess_bp.route("/assessment/<int:sid>/interview/answer", methods=["POST"])
 @roles_required("candidate")
 def interview_answer(sid):
+    """Interview answer + optional recording (AJAX). Returns next state JSON."""
     s = _owned_or_404(sid)
-    if check_deadline(s):
-        return redirect(url_for("assess.report", sid=s.id))
-    if s.status != "in_progress" or s.phase != "interview":
-        return redirect(url_for("assess.take", sid=s.id))
-    transcript = (request.form.get("transcript") or "").strip()
-    rec = None
-    try:
-        rec = save_recording(request.files.get("recording"))
-    except Exception:
+    if s.status == "in_progress" and s.phase == "interview" and not check_deadline(s):
+        transcript = (request.form.get("transcript") or "").strip()
         rec = None
-    complete = record_interview_answer(s, transcript, rec)
-    if complete:
-        flash("Assessment complete — here is your analysis report.", "success")
-        return redirect(url_for("assess.report", sid=s.id))
-    return redirect(url_for("assess.interview", sid=s.id))
+        try:
+            rec = save_recording(request.files.get("recording"))
+        except Exception:
+            rec = None
+        record_interview_answer(s, transcript, rec)
+    return jsonify(_runner_state(s))
 
 
 @assess_bp.route("/assessment/<int:sid>/interview/skip", methods=["POST"])

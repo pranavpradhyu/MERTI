@@ -13,6 +13,7 @@ or the request fails. Callers fall back to a transparent heuristic in that
 case, so the platform always works even with no API key.
 """
 import json as _json
+import re
 import urllib.request
 import urllib.error
 
@@ -116,14 +117,66 @@ def chat(system, messages, provider=None, api_key=None, model=None,
 
 
 def extract_json(text):
-    """Best-effort: pull the first JSON object out of an LLM reply."""
+    """Best-effort: pull the first JSON object out of an LLM reply.
+
+    Tolerant of trailing prose after the object and of a reply that was cut off
+    mid-object (e.g. when max_tokens is hit): it scans for the matching closing
+    brace, and if the object never closes it repairs the fragment (closes an
+    open string and balances the braces/brackets) so the usable fields survive
+    instead of the whole answer falling back to a generic template."""
     if not text:
         return None
     start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
+    if start == -1:
         return None
+
+    # 1) Simple span first (fast path for clean replies).
+    end = text.rfind("}")
+    if end > start:
+        try:
+            return _json.loads(text[start:end + 1])
+        except ValueError:
+            pass
+
+    # 2) Scan for the first balanced object (ignores trailing prose).
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return _json.loads(text[start:i + 1])
+                except ValueError:
+                    break
+
+    # 3) Truncated reply: repair the fragment and try once more.
+    return _repair_json(text[start:])
+
+
+def _repair_json(frag):
+    """Close an unterminated string and balance brackets on a truncated JSON
+    fragment, then parse. Best-effort — returns None if it still won't parse."""
+    s = frag.rstrip()
+    if not s:
+        return None
+    s = re.sub(r",\s*$", "", s)                 # drop a dangling comma
+    if len(re.findall(r'(?<!\\)"', s)) % 2 == 1:  # inside an open string?
+        s += '"'
+    s += "]" * max(0, s.count("[") - s.count("]"))
+    s += "}" * max(0, s.count("{") - s.count("}"))
     try:
-        return _json.loads(text[start:end + 1])
+        return _json.loads(s)
     except ValueError:
         return None

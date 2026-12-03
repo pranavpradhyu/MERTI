@@ -1,5 +1,6 @@
 {% extends "layout/base.html" %}
 {% block title %}Analysis Report{% endblock %}
+{% macro difflabel(d) %}{% if d and d <= 2 %}Easy{% elif d == 3 %}Medium{% else %}Difficult{% endif %}{% endmacro %}
 {% block content %}
 <div class="pagehead between">
   <div><h1>Assessment Analysis</h1>
@@ -54,7 +55,7 @@
   {% for it in written_evidence %}
     {% set d = it.ai_detail %}
     <div style="padding:16px 0;border-bottom:1px solid var(--line)">
-      <div class="small muted">Q{{ loop.index }} · {{ it.competency.replace('_',' ')|title }} · difficulty {{ it.difficulty }}/5{% if it.is_followup %} · follow-up built on the previous answer{% endif %}</div>
+      <div class="small muted">Q{{ loop.index }} · {{ it.competency.replace('_',' ')|title }} · <span class="diff-tag diff-{{ difflabel(it.difficulty)|lower }}">{{ difflabel(it.difficulty) }}</span> (level {{ it.difficulty }}/5){% if it.is_followup %} · follow-up built on your previous answer{% endif %}</div>
       <p style="margin:4px 0 8px"><strong>{{ it.prompt }}</strong></p>
       <div class="muted small">Candidate's answer{% if d %} · {{ d.wc }} words, {{ d.sentences }} sentence(s){% endif %}:</div>
       <p style="margin:4px 0 10px;white-space:pre-wrap">{{ it.answer_text }}</p>
@@ -84,6 +85,11 @@
         </div>
       {% endif %}
       <p class="small muted" style="margin-top:10px">{{ it.ai_feedback }}</p>
+
+      {% if d and d.improve %}
+        <div style="margin-top:10px"><div class="small"><strong>Areas to improve</strong></div>
+          <ul class="rec" style="margin-top:6px">{% for a in d.improve %}<li>{{ a }}</li>{% endfor %}</ul></div>
+      {% endif %}
     </div>
   {% endfor %}
 </div>
@@ -94,6 +100,7 @@
   <h2>AI interview — evidence &amp; evaluation</h2>
   {% for it in interview_items %}
     <div style="padding:14px 0;border-bottom:1px solid var(--line)">
+      <div class="small muted" style="margin-bottom:6px">Q{{ loop.index }} · {{ it.competency.replace('_',' ')|title }} · <span class="diff-tag diff-{{ difflabel(it.difficulty)|lower }}">{{ difflabel(it.difficulty) }}</span>{% if it.is_followup %} · follow-up{% endif %}</div>
       <div class="ai-bubble" style="margin-bottom:10px"><strong>Q{{ loop.index }}.</strong> {{ it.prompt }}</div>
       <div class="muted small">Your answer:</div>
       <p style="margin:4px 0 8px;white-space:pre-wrap">{{ it.answer_text or '(no answer captured)' }}</p>
@@ -102,6 +109,11 @@
         <span class="muted small">AI evaluation</span><strong>{{ it.ai_score|int }}/100</strong></div>
       <div class="meter" style="margin-top:4px"><span style="width:{{ it.ai_score|int }}%"></span></div>
       <p class="small muted" style="margin-top:8px">{{ it.ai_feedback }}</p>
+      {% set dd = it.ai_detail %}
+      {% if dd and dd.improve %}
+        <div style="margin-top:8px"><div class="small"><strong>Areas to improve</strong></div>
+          <ul class="rec" style="margin-top:6px">{% for a in dd.improve %}<li>{{ a }}</li>{% endfor %}</ul></div>
+      {% endif %}
     </div>
   {% endfor %}
 </div>

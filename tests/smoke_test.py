@@ -37,10 +37,10 @@ def client():
     return c, csrf
 
 
-def login(c, csrf, user, pw):
+def login(c, csrf, email, pw):
     c.get("/login")
-    r = c.post("/login", data={"username": user, "password": pw, "csrf_token": csrf()})
-    assert r.status_code in (302, 303), f"login failed for {user}"
+    r = c.post("/login", data={"email": email, "password": pw, "csrf_token": csrf()})
+    assert r.status_code in (302, 303), f"login failed for {email}"
 
 
 ANSWER = ("I would clarify the real question and break the problem into key drivers using an "
@@ -51,7 +51,26 @@ c, csrf = client()
 assert b"Start Assessment" in c.get("/").data;                       print("landing OK")
 r = c.get("/login")
 assert b"Welcome back" in r.data and b'id="themeToggle"' not in r.data; print("login OK (no toggle)")
-login(c, csrf, "candidate", "candidate123")
+# --- Email sign-up with 4-digit OTP verification, then sign in by email ---
+rc, rcsrf = client()
+rc.get("/register")
+rc.post("/register", data={
+    "first_name": "New", "last_name": "Candidate", "email": "newcand@example.com",
+    "mobile": "9000000099", "role": "candidate", "password": "Password1",
+    "confirm_password": "Password1", "consent": "on", "csrf_token": rcsrf()})
+with rc.session_transaction() as s:
+    code = (s.get("signup") or {}).get("code")
+assert code and len(code) == 4, "signup OTP not issued"
+r = rc.post("/verify-signup", data={"action": "verify", "code": code, "csrf_token": rcsrf()})
+assert r.status_code in (302, 303), "OTP verification failed"
+from database.models import User as _U     # noqa: E402
+with app.app_context():
+    assert _U.query.filter_by(email="newcand@example.com").first(), "user not persisted"
+login(rc, rcsrf, "newcand@example.com", "Password1")
+assert rc.get("/dashboard").status_code == 200
+print("signup + email OTP + email login OK")
+
+login(c, csrf, "candidate@merti.io", "candidate123")
 d = c.get("/dashboard").data
 assert b"Assessments &amp; Analysis" in d and b"Ask MERTI" not in d;  print("dashboard OK")
 
@@ -60,26 +79,29 @@ c.get(f"/assessment/instructions/{tk}")
 r = c.post(f"/assessment/start/{tk}", data={"csrf_token": csrf()})
 sid = int(re.search(r"/assessment/(\d+)", r.headers["Location"]).group(1))
 
-n = 0
-while True:
-    r = c.get(f"/assessment/{sid}", follow_redirects=False)
-    if r.status_code in (302, 303) or b'name="answer"' not in r.data:
-        break
-    c.post(f"/assessment/{sid}/answer", data={"answer": ANSWER, "csrf_token": csrf()})
-    n += 1
-    assert n < 25, "written loop stuck"
-print(f"written phase OK ({n} answers)")
+# Single-page runner loads and stays on one page (no per-question navigation).
+page = c.get(f"/assessment/{sid}").data
+assert b"Save &amp; Next" in page and b'name="answer"' in page, "runner did not load"
+print("runner page OK")
 
-m = 0
+# Drive the JSON runner API: written answers, then interview answers, until done.
+phase, written, interview, steps = "written", 0, 0, 0
 while True:
-    r = c.get(f"/assessment/{sid}/interview", follow_redirects=False)
-    if r.status_code in (302, 303):
+    if phase == "written":
+        st = c.post(f"/assessment/{sid}/answer",
+                    data={"answer": ANSWER, "csrf_token": csrf()}).get_json()
+        written += 1
+    else:
+        st = c.post(f"/assessment/{sid}/interview/answer",
+                    data={"transcript": ANSWER, "csrf_token": csrf()}).get_json()
+        interview += 1
+    steps += 1
+    assert steps < 40, "runner loop stuck"
+    if st.get("done"):
         break
-    assert b'name="transcript"' in r.data
-    c.post(f"/assessment/{sid}/interview/answer", data={"transcript": ANSWER, "csrf_token": csrf()})
-    m += 1
-    assert m < 15, "interview loop stuck"
-print(f"AI interview OK ({m} questions)")
+    phase = st["phase"]
+assert written and interview, "expected both phases"
+print(f"written phase OK ({written} answers); AI interview OK ({interview} questions)")
 
 assert b"Download as PDF" in c.get(f"/report/{sid}").data;             print("report OK")
 r = c.get(f"/report/{sid}/pdf")
@@ -89,7 +111,7 @@ for p in ("/me/assessments", "/resume/skills", "/messages", "/profile"):
 print("candidate pages OK")
 
 a, acsrf = client()
-login(a, acsrf, "admin", "admin123")
+login(a, acsrf, "admin@merti.io", "admin123")
 for p in ("/dashboard", "/admin/content", "/admin/reporting", "/admin/users", "/admin/config"):
     assert a.get(p).status_code == 200, p
 print("admin pages OK")

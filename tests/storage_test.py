@@ -87,7 +87,7 @@ def new_client():
 
 
 def login(c, tok, u, p):
-    c.get("/login"); r = c.post("/login", data={"username": u, "password": p, "csrf_token": tok()})
+    c.get("/login"); r = c.post("/login", data={"email": u, "password": p, "csrf_token": tok()})
     assert r.status_code in (302, 303), u
 
 
@@ -99,7 +99,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 PDF = b"Pranav V. Python, SQL, machine learning, Flask. Led a consulting analytics project."
 REC = b"\x1aE\xdf\xa3-webm-recording-bytes"
 
-c, tok = new_client(); login(c, tok, "candidate", "candidate123")
+c, tok = new_client(); login(c, tok, "candidate@merti.io", "candidate123")
 r = c.post("/profile/edit", data={"csrf_token": tok(), "first_name": "Priya", "last_name": "Sharma",
            "email": "priya@example.com", "picture": (io.BytesIO(PNG), "me.png")},
            content_type="multipart/form-data")
@@ -124,8 +124,13 @@ tk = next(k for k, v in ASSESSMENT_TYPES.items() if not v.get("resume"))
 c.get(f"/assessment/instructions/{tk}")
 sid = int(re.search(r"/assessment/(\d+)", c.post(f"/assessment/start/{tk}", data={"csrf_token": tok()}).headers["Location"]).group(1))
 ANS = "I would break the problem into drivers, test a hypothesis with data and recommend an action with a measurable 15 percent result."
-while b'name="answer"' in c.get(f"/assessment/{sid}").data:
-    c.post(f"/assessment/{sid}/answer", data={"answer": ANS, "csrf_token": tok()})
+# Written phase via the JSON runner API, until the interview phase begins.
+st = {"phase": "written"}
+for _ in range(30):
+    st = c.post(f"/assessment/{sid}/answer", data={"answer": ANS, "csrf_token": tok()}).get_json()
+    if st.get("done") or st.get("phase") == "interview":
+        break
+# First interview answer carries the recording we assert on.
 c.post(f"/assessment/{sid}/interview/answer", data={"transcript": ANS, "csrf_token": tok(),
        "recording": (io.BytesIO(REC), "a.webm")}, content_type="multipart/form-data")
 with app.app_context():
@@ -145,11 +150,11 @@ print("CSP allows the storage origin OK")
 # access control
 anon = app.test_client()
 assert anon.get(f"/files/resumes/{cv}").status_code in (302, 303), "anonymous must go to login"
-o, otok = new_client(); login(o, otok, "other", "other12345")
+o, otok = new_client(); login(o, otok, "o@x.io", "other12345")
 assert o.get(f"/files/resumes/{cv}").status_code == 403, "other candidate must not see resume"
 assert o.get(f"/files/recordings/{rec}").status_code == 403, "other candidate must not see recording"
 assert o.get(f"/files/uploads/{pic}").status_code == 302, "avatars are visible to signed-in users"
-a, atok = new_client(); login(a, atok, "assessor", "assessor123")
+a, atok = new_client(); login(a, atok, "assessor@merti.io", "assessor123")
 assert a.get(f"/files/resumes/{cv}").status_code == 302 and a.get(f"/files/recordings/{rec}").status_code == 302
 assert c.get("/files/resumes/..%2Fsecret").status_code in (404, 403) and c.get("/files/bogus/x").status_code == 404
 print("access rules OK (anonymous->login, other candidate 403, assessor allowed, traversal blocked)")
